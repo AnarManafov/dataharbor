@@ -15,9 +15,8 @@ The backend handles:
 ```mermaid
 graph LR
     A[golang:1.27-alpine] -->|Build| B[Go Binary]
-    B -->|Copy to| C[alpine:3.24]
-    C -->|Add| D[xrootd-client]
-    D --> E[Final Image]
+    B -->|Copy to| C[alpine:3.25]
+    C --> D[Final Image]
 ```
 
 Multi-stage build keeps image size minimal (~50MB).
@@ -155,9 +154,8 @@ cd ../../app && go mod tidy
 
 ## Dependencies
 
-- `xrootd-client` - XRootD protocol library
 - Go 1.27+
-- Alpine Linux 3.22
+- Alpine Linux 3.25
 
 ## Security
 
