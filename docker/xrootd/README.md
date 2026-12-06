@@ -240,7 +240,7 @@ logs a warning so it does not look effective.
 
 #### Why a switch and not "claim first, mapfile as fallback"
 
-From `XrdSciTokens/XrdSciTokensAccess.cc` at v6.2.1 (the version pinned in both
+From `XrdSciTokens/XrdSciTokensAccess.cc` at v6.2.2 (the version pinned in both
 Dockerfiles; the file is unchanged since v6.1.1):
 
 - With `username_claim` set and the claim **missing**, `GenerateAcls()` logs
@@ -465,7 +465,7 @@ xrootd.trace auth login debug
 | Component        | Version / Source                                                   |
 | ---------------- | ------------------------------------------------------------------ |
 | Base image       | `rockylinux/rockylinux:10` (builder), `:10-minimal` (prod runtime) |
-| XRootD           | `6.2.1` — CERN stable repo (`xrootd.web.cern.ch`, el10)            |
+| XRootD           | `6.2.2` — CERN stable repo (`xrootd.web.cern.ch`, el10)            |
 | xrootd-multiuser | `2.2.1` (osg26) — OSG `26-main` stable (`osg`) channel, el10       |
 
 Pin a different XRootD version with `--build-arg XROOTD_VERSION=<x.y.z>`.
@@ -480,11 +480,12 @@ Pin a different XRootD version with `--build-arg XROOTD_VERSION=<x.y.z>`.
 > `xrootd-multiuser-2.2.1-1.3.osg26.el10`), so no extra channel is enabled.
 >
 > OSG 26 also publishes its own `xrootd` 6.x packages, but they lag behind CERN
-> (6.2.0 vs 6.2.1 at the time of writing). The CERN repo has the higher priority
-> (`priority=10`), so the pinned core packages resolve from CERN; only
-> `xrootd-multiuser` comes from OSG. Under XRootD 6.2.1 the plugin loads and
-> initialises cleanly but reports itself as `osg-multiuser v6.1.1` in the log
-> (observed 2026-11-19).
+> (6.2.0 in its stable channel vs 6.2.2 at the time of writing). The CERN repo
+> has the higher priority (`priority=10`), so the pinned core packages resolve
+> from CERN; only `xrootd-multiuser` comes from OSG. Under XRootD 6.2.1 the
+> plugin loaded and initialised cleanly but reported itself as
+> `osg-multiuser v6.1.1` in the log (verified on 6.2.1 on 2026-11-19; not yet
+> re-checked on 6.2.2).
 
 ## Building Images
 

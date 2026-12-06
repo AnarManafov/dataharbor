@@ -16,7 +16,7 @@
 # ============================================
 
 # Global build argument for XRootD version
-ARG XROOTD_VERSION=6.2.1
+ARG XROOTD_VERSION=6.2.2
 
 # ---------------------------------------------
 # Build stage: Install XRootD and dependencies

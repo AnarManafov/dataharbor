@@ -36,7 +36,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     -o dataharbor-backend \
     .
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Install only essential runtime dependencies
 # Note: xrootd-client is NOT needed - the Go backend uses native Go XRD client library
