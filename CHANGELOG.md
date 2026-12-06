@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-06
+
+### Added
+
+- add OpenAPI 3.1 specification and contract probe (api) [GH-85] (0787226)
+- drain in-flight requests on SIGINT and SIGTERM (server) [GH-84] (5dbdf9d)
+
+### Fixed
+
+- remove data race between startup OIDC check and config re-init (9eab096)
+- make InitCmd tests safe to repeat with go test -count=N (config) (7e0672d)
+- redact credentials in request logging (logging) [GH-82] (3aab45b)
+- stop debug middleware buffering request and response bodies (logging) [GH-83] (a9bc494)
+
+### Documentation
+
+- add CLI design documents and plan (cli) [GH-125] (56198c3)
+
+### Maintenance
+
+- upgrade toolchains, XRootD 6.2.1 and all dependencies (deps) (585b0a7)
+- Updated coverage badge. (1db91be, d19a79f, f9250f0, 6408b96, 6a74e1b)
+- upgrade XRootD 6.2.2, Alpine 3.25 and all dependencies (deps) (8f9a931)
+
 ## [1.2.1] - 2026-09-11
 
 ### CI
