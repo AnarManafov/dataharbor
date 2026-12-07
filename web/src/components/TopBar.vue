@@ -11,7 +11,7 @@
                 </el-button>
 
                 <div class="logo-section" @click="navigateTo('/')">
-                    <img src="/assets/dataharbor-logo.svg" alt="DataHarbor" class="logo" />
+                    <img src="@/assets/dataharbor-logo.svg" alt="DataHarbor" class="logo" />
                 </div>
             </div>
 

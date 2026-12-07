@@ -4,7 +4,7 @@
         <div class="login-container">
             <div class="login-header">
                 <div class="logo-section">
-                    <img src="/assets/dataharbor-logo.svg" alt="DataHarbor" class="logo" />
+                    <img src="@/assets/dataharbor-logo.svg" alt="DataHarbor" class="logo" />
                 </div>
             </div>
 
