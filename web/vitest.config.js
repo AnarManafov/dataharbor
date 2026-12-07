@@ -8,6 +8,9 @@ export default mergeConfig(
     test: {
       environment: "jsdom",
       include: ["src/**/*.test.js"],
+      // Auto-imported Element Plus components pull in their CSS; let Vite
+      // process the package instead of Node, which cannot load .css files.
+      server: { deps: { inline: ["element-plus"] } },
     },
   }),
 );

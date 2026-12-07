@@ -102,6 +102,7 @@ Test files sit next to the code they test and match `web/src/**/*.test.js`, for 
 
 - `web/src/utils/browsePath.test.js`
 - `web/src/router/browse.test.js`
+- `web/src/views/BrowseXrdView.test.js` (mounts the view with a fake backend)
 
 ### Running Frontend Tests
 
