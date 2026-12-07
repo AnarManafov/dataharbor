@@ -10,6 +10,8 @@
     "dev:pkm-certs": "VITE_SSL_KEY=\"$HOME/Documents/workspace/pkm/docs/gsi/dataharbor/test/cert/server.key\" VITE_SSL_CERT=\"$HOME/Documents/workspace/pkm/docs/gsi/dataharbor/test/cert/server.crt\" vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "cert:check": "node scripts/check-certs.js",
     "cert:setup": "bash scripts/setup-certs-example.sh"
   },
@@ -28,9 +30,12 @@
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.1.1",
+    "@vue/test-utils": "^2.6.0",
+    "jsdom": "^31.0.1",
     "sass": "^1.108.2",
     "unplugin-auto-import": "^21.1.0",
     "unplugin-vue-components": "^32.1.0",
-    "vite": "^8.4.1"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

@@ -7,9 +7,10 @@ import LoginView from '../views/LoginView.vue'
 import OidcCallbackComponent from '../components/partials/OidcCallbackComponent.vue'
 import OidcCallbackError from '../components/partials/OidcCallbackError.vue'
 import { useAuth } from '../composables/useAuth'
+import { segmentsToPath } from '../utils/browsePath'
 
 // Routes configuration with metadata for access control
-const routes = [
+export const routes = [
     {
         path: '/',
         name: 'home',
@@ -23,9 +24,10 @@ const routes = [
         component: BrowseXrdView,
         // Protected routes will redirect to login when user isn't authenticated
         meta: { requiresAuth: true },
+        // The directory is carried as real path segments (/browse/ceres/cool/slivova).
+        // Vue Router decodes each segment; join them back into an absolute path.
         props: (route) => ({
-            // Convert array path segments to single string
-            path: Array.isArray(route.params.path) ? route.params.path.join('/') : route.params.path
+            path: segmentsToPath(route.params.path)
         })
     },
     {
@@ -67,6 +69,20 @@ const routes = [
     }
 ]
 
+const OIDC_CALLBACK_ROUTE_NAMES = ['oidcCallback', 'oidcCallbackError']
+
+/**
+ * Whether a route location is one of the OIDC callback routes. Matches the
+ * routes exactly: a browse path that merely contains "oidc-callback" as a
+ * directory name (/browse/data/oidc-callback) is not a callback.
+ *
+ * @param {import('vue-router').RouteLocationNormalized} to
+ * @returns {boolean}
+ */
+export function isOidcCallbackRoute(to) {
+    return OIDC_CALLBACK_ROUTE_NAMES.includes(to.name);
+}
+
 const router = createRouter({
     history: createWebHistory(import.meta.env.BASE_URL),
     routes
@@ -77,7 +93,7 @@ router.beforeEach(async (to, from, next) => {
     const isPublic = to.matched.some(record => record.meta.isPublic);
     const requiresAuth = to.matched.some(record => record.meta.requiresAuth);
     // Skip auth check for OAuth callback routes to prevent authentication loops
-    const isOidcCallback = to.path.includes('/oidc-callback');
+    const isOidcCallback = isOidcCallbackRoute(to);
 
     // OIDC callbacks must proceed without auth checks
     if (isOidcCallback) {

@@ -41,7 +41,7 @@ RED=\033[0;31m
 NC=\033[0m # No Color
 
 .PHONY: all build build-backend build-frontend \
-        test test-verbose test-race test-coverage test-coverage-html test-integration test-benchmark \
+        test test-verbose test-race test-coverage test-coverage-html test-integration test-benchmark test-frontend \
         api-lint api-probe log-redaction-probe debug-body-probe shutdown-probe \
         clean clean-all clean-backend clean-frontend \
         deps deps-backend deps-frontend deps-all \
@@ -90,6 +90,7 @@ help:
 	@echo "    make test-coverage-html  - Generate HTML coverage report"
 	@echo "    make test-integration    - Run integration tests"
 	@echo "    make test-benchmark      - Run benchmark tests"
+	@echo "    make test-frontend       - Run frontend unit tests (Vitest)"
 	@echo ""
 	@echo "  $(YELLOW)API Contract:$(NC)"
 	@echo "    make api-lint            - Lint api/openapi.yaml (OpenAPI 3.1, Redocly)"
@@ -232,6 +233,11 @@ test:
 	@cd $(APP_DIR) && $(GOTEST) -coverprofile=coverage.out -covermode=count ./...
 	@echo "$(GREEN)Coverage report:$(NC)"
 	@cd $(APP_DIR) && $(GOCMD) tool cover -func=coverage.out
+
+## test-frontend: Run frontend unit tests (Vitest)
+test-frontend:
+	@echo "$(GREEN)Running frontend tests...$(NC)"
+	@npm test -w web
 
 ## test-verbose: Run backend tests with verbose output
 test-verbose:

@@ -121,7 +121,7 @@ The development server runs on `https://localhost:5173` with automatic HTTPS con
 | `make build-frontend` | Create production build                  |
 | `npm run preview`     | Preview production build locally         |
 | `npm run cert:check`  | Verify SSL certificate configuration     |
-| `npm test`            | Run unit tests (when available)          |
+| `npm test`            | Run unit tests (Vitest)                  |
 | `npm run lint`        | Check code style and quality             |
 
 ## Frontend Architecture Diagrams
