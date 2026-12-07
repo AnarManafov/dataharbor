@@ -97,7 +97,9 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { Folder, Document, Download, Upload as UploadIcon } from '@element-plus/icons-vue';
 import { useStorage } from '@vueuse/core'
 import { displayErrorMessage, joinPaths } from '@/utils/utils';
+import { escapeHtml } from '@/utils/escapeHtml';
 import { pathToSegments, segmentsToPath } from '@/utils/browsePath';
+import { createDirectoryLoader } from '@/utils/directoryLoader';
 import Toolbar from '../components/partials/BrowserXrdToolbar.vue';
 import FileTable from '../components/partials/BrowserXrdFileTable.vue';
 import { DownloadService } from '@/services/downloadService';
@@ -126,6 +128,9 @@ const isBackendOnline = ref(false);
 // Set once the initial directory has been resolved and loaded on mount. Guards
 // the reconnect watcher below from racing that first load (see its comment).
 const initialLoadDone = ref(false);
+// Set when the backend goes offline, so the watcher below reloads the listing
+// only on a genuine reconnect and not on the first health check after mount.
+let connectionLost = false;
 const vfsStat = ref(null);
 
 const { updateLatency, updateQueryTime, _isPinging } = useNetworkStats();
@@ -245,18 +250,21 @@ watch(isBackendOnline, async (newValue) => {
 		displayErrorMessage(new Error('Backend service is offline.'))
 		// Clear the table data
 		tableData.value = [];
+		connectionLost = true;
 	}
 	else {
 		ElMessage({
 			message: 'Backend service is online.',
 			type: 'success',
 		})
-		// Reload the current directory only on a genuine reconnect — i.e. after
-		// the initial mount load has resolved the directory. Loading here during
-		// the first connect would race onMounted's initial-directory resolution
-		// and could restore a stale persisted path, leaving the listing showing
-		// one folder while the path bar shows another.
-		if (initialLoadDone.value && currentDirectory.value) {
+		// Reload the current directory only on a genuine reconnect — i.e. the
+		// backend was seen offline after the initial mount load resolved the
+		// directory. Loading here during the first connect would race
+		// onMounted's initial-directory resolution and could restore a stale
+		// persisted path, leaving the listing showing one folder while the path
+		// bar shows another; it would also list the directory a second time.
+		if (connectionLost && initialLoadDone.value && currentDirectory.value) {
+			connectionLost = false;
 			loadDirectory(currentDirectory.value);
 		}
 	}
@@ -330,7 +338,7 @@ onMounted(() => {
 	// Get the initial directory path.
 	// This needs to be done before any other browsing operation.
 	getInitialDirPath()
-		.then(resp => {
+		.then(async resp => {
 			// Normalise the configured initial dir ("/data/" -> "/data") so it
 			// compares equal to paths read back from the URL (segmentsToPath).
 			let homeDir = segmentsToPath(resp.data.data)
@@ -347,10 +355,21 @@ onMounted(() => {
 			// props.path is already decoded by Vue Router; a bare /browse gives '/'.
 			const targetPath = props.path && props.path !== '/' ? props.path : homeDir;
 
-			// Single authoritative load: loadDirectory sets currentDirectory and
-			// lists it, so the path bar, the stored path and the listing all agree.
-			loadDirectory(targetPath)
+			// Single authoritative load: loadDirectory lists the directory and,
+			// on success, sets currentDirectory, so the path bar, the stored path
+			// and the listing all agree.
+			const result = await loadDirectory(targetPath)
 			initialLoadDone.value = true
+			if (result.status === 'failed') {
+				// A reload or pasted link to a directory that cannot be listed.
+				// There is no previous directory to stay in, so show the initial
+				// directory instead of a stale persisted path over an empty table.
+				currentDirectory.value = homeDir
+				tableData.value = []
+				if (targetPath !== homeDir) {
+					router.replace({ name: 'browse', params: { path: pathToSegments(homeDir) } })
+				}
+			}
 		})
 		.catch((error) => {
 			if (error) {
@@ -377,8 +396,8 @@ onMounted(() => {
  */
 const changeDirToInitialPath = async () => {
 	console.log('User forced to change the directory to the initial path: %s', initialPath.value);
-	currentDirectory.value = initialPath.value;
-	// Push the new path to the router
+	// Push the new path to the router; the route guard loads it and updates
+	// currentDirectory once the listing succeeds.
 	routerPushNewPath(initialPath.value);
 }
 
@@ -394,16 +413,11 @@ const changeDir = async (index: number) => {
 	index += initialIndex;
 
 	console.log('changeDir index: %d', index);
-	// Cache the current directory value before changing it
-	let oldCurrentDirectory = currentDirectory.value;
-	// Change the current directory value
-	currentDirectory.value = currentDirectory.value.split("/").filter((_, i) => {
-		console.log(i);
-		return i <= index
-	}).join('/')
+	const targetPath = currentDirectory.value.split("/").filter((_, i) => i <= index).join('/')
 
-	// Push the new path to the router
-	routerPushNewPath(currentDirectory.value);
+	// Push the new path to the router; the route guard loads it and updates
+	// currentDirectory once the listing succeeds.
+	routerPushNewPath(targetPath);
 }
 
 /**
@@ -426,11 +440,11 @@ const selectDir = async (row: { type: string; name: string; }) => {
 				if (parentPath === initialPath.value ||
 					(initialPath.value.startsWith(parentPath) && parentPath !== '/') ||
 					(parentPath.startsWith(initialPath.value) && parentPath.length >= initialPath.value.length)) {
-					currentDirectory.value = parentPath;
-					console.log('selectDir go up to: %s', currentDirectory.value);
+					console.log('selectDir go up to: %s', parentPath);
 
-					// Push the new path to the router
-					routerPushNewPath(currentDirectory.value);
+					// Push the new path to the router; the route guard loads it
+					// and updates currentDirectory once the listing succeeds.
+					routerPushNewPath(parentPath);
 				}
 			}
 		} else {
@@ -609,45 +623,119 @@ const fetchVFSStat = (path: string = '/') => {
 }
 
 /**
- * Executes before the route is updated.
- * Loads the directory based on the route parameters.
+ * Executes before the route is updated, i.e. on every navigation between
+ * directories: a click, the breadcrumb, back/forward. Lists the target first
+ * and lets the navigation through only when that succeeds. A failed listing
+ * aborts the navigation, so the URL, the path bar and the table all stay on
+ * the previous directory.
  * @param {Object} to - The new route that we are navigating to.
- * @param {Object} from - The previous route that we are navigating from.
- * @param {Function} next - The function to call to continue the navigation.
  */
-onBeforeRouteUpdate((to, from, next) => {
-	console.debug('onBeforeRouteUpdate to: %o, from: %o', to, from);
+let latestNavigation = 0;
+onBeforeRouteUpdate(async (to) => {
+	console.debug('onBeforeRouteUpdate to: %o', to);
 	// Vue Router has already decoded the segments; a bare /browse means the
 	// initial directory.
+	const navigation = ++latestNavigation;
 	const path = segmentsToPath(to.params.path);
-	loadDirectory(path !== '/' ? path : initialPath.value);
-	next();
+	const result = await loadDirectory(path !== '/' ? path : initialPath.value);
+	if (result.status === 'failed') return false;
+	// 'stale': a newer load owns the listing now. When that is a newer
+	// navigation, the router has already cancelled this one; answering false
+	// as well would make it step the history back a second time. When it is a
+	// refresh of the current directory, abort, or the URL would end up over a
+	// listing that is not its own.
+	if (result.status === 'stale' && navigation === latestNavigation) return false;
 });
 
 /**
- * Loads a directory and updates the current directory value.
+ * Fetches the listing of a directory without touching any view state.
+ *
+ * @param {string} path - The directory to list.
+ * @returns {Promise<Object>} - The listing payload of the backend.
+ * @throws {Error} When the backend refuses or fails to list the directory.
+ */
+const fetchListing = async (path: string) => {
+	console.log("Listing dir: " + path);
+	const resp = await getItemsInDir(path);
+	// An empty directory has no items and is not an error; only an actual
+	// error code and message is.
+	if (resp.data.items == null && resp.data.code != 200 && resp.data.error != "") {
+		throw new Error(resp.data.error);
+	}
+	return resp.data;
+};
+
+// Bumped whenever the table gets new content (a directory listing or a page
+// of it), so a page response that arrives after newer content is dropped.
+let listingVersion = 0;
+
+/**
+ * Makes a fetched listing the current directory: updates the path bar, the
+ * stored path and the table in one step.
+ *
+ * @param {string} path - The directory the listing belongs to.
+ * @param {Object} data - The listing payload returned by fetchListing.
+ */
+const applyListing = (path: string, data) => {
+	listingVersion++;
+	currentDirectory.value = path;
+	// A new listing starts on its first page.
+	currentPage.value = 1;
+	if (data.items != null) {
+		tableData.value = data.items;
+		pageSize.value = data.pageSize;
+		totalPages.value = data.totalPages;
+		totalItems.value = data.totalItems;
+		totalFileCount.value = data.totalFileCount;
+		totalFolderCount.value = data.totalFolderCount;
+		cumulativeFileSize.value = filters.prettyBytes(data.cumulativeFileSize);
+		if (data.queryTimeMs != null) updateQueryTime(data.queryTimeMs);
+	} else {
+		// Empty directory
+		tableData.value = [];
+		pageSize.value = PAGE_SIZE;
+		totalPages.value = 0;
+		totalItems.value = 0;
+		totalFileCount.value = 0;
+		totalFolderCount.value = 0;
+		cumulativeFileSize.value = "0 B";
+	}
+};
+
+// Fetch-then-commit: nothing changes until the listing has arrived, and a
+// response that a newer load has overtaken is dropped.
+const directoryLoader = createDirectoryLoader({ fetchListing, commit: applyListing });
+
+/**
+ * Loads a directory and, when the listing succeeds, makes it the current one.
+ * On failure it reports the error and leaves the current directory and its
+ * listing as they were (GH-44).
  *
  * @param {string} path - The path of the directory to load. If not provided, the initial path value will be used.
- * @returns {Promise<void>} - A promise that resolves when the directory is loaded successfully.
+ * @param {Object} [options] - Passed to the directory loader.
+ * @param {() => boolean} [options.isCurrent] - Asked before the result is used;
+ *   when it answers false the result is dropped silently ('cancelled').
+ * @returns {Promise<{status: 'loaded' | 'failed' | 'stale' | 'cancelled', error?: Error}>}
  */
-const loadDirectory = async (path) => {
+const loadDirectory = async (path, options = {}) => {
 	let pathTmp = path || initialPath.value;
 	if (Array.isArray(pathTmp)) {
 		pathTmp = pathTmp.join('/');
 	}
-	currentDirectory.value = pathTmp;
-	// Show the loading spinner
+	// Show the loading spinner. The table keeps the previous listing meanwhile.
 	tableLoading.value = true;
-	// Clear the table while loading to avoid showing the old data and a big empty table
-	tableData.value = [];
-	try {
-		await listDir();
-	} catch (error) {
-		displayErrorMessage(error);
-	} finally {
-		// Hide the loading spinner
-		tableLoading.value = false;
+	const result = await directoryLoader(pathTmp, options);
+	// A newer load is in flight and owns the spinner.
+	if (result.status === 'stale') return result;
+	tableLoading.value = false;
+	if (result.status === 'failed') {
+		// Check the backend health
+		fetchBackendServiceStatus();
+		// The message is rendered as HTML. The path can come straight from a
+		// URL and the backend may echo it in its error, so escape both.
+		displayErrorMessage(new Error(`Error received from the backend while listing: ${escapeHtml(pathTmp)}<br>${escapeHtml(result.error.message)}`));
 	}
+	return result;
 };
 
 /**
@@ -669,63 +757,6 @@ const routerPushNewPath = (_path) => {
 };
 
 /**
- * Function to list the directory and update the table data.
- * It modifies the tableData ref property and also CurrentDirectory ref property.
- *
- * @async
- * @function listDir
- * @throws {Error} Error received from the backend while listing: {currentDirectory value}<br>{error message}
- */
-const listDir = async () => {
-	console.log("Listing dir: " + currentDirectory.value);
-	// Cache the current directory value before changing it
-	let oldCurrentDirectory = currentDirectory.value;
-
-	if (!isBackendOnline.value) {
-		await fetchBackendServiceStatus();
-		// No need to do anything if the backend is still offline
-		if (!isBackendOnline.value) return;
-	}
-
-	try {
-		const resp = await getItemsInDir(currentDirectory.value);
-		if (resp.data.items != null) {
-			tableData.value = resp.data.items;
-			pageSize.value = resp.data.pageSize; // Update pageSize
-			totalPages.value = resp.data.totalPages; // Update totalPages
-			totalItems.value = resp.data.totalItems; // Update totalItems
-			totalFileCount.value = resp.data.totalFileCount; // Update totalFileCount
-			totalFolderCount.value = resp.data.totalFolderCount; // Update totalFolderCount
-			cumulativeFileSize.value = filters.prettyBytes(resp.data.cumulativeFileSize); // Update cumulativeFileSize
-			if (resp.data.queryTimeMs != null) updateQueryTime(resp.data.queryTimeMs);
-			console.log("pageSize: %d, totalPages: %d, totalItems: %d, totalFileCount: %d, totalFolderCount: %d, cumulativeFileSize: %d", pageSize.value, totalPages.value, totalItems.value, totalFileCount.value, totalFolderCount.value, cumulativeFileSize.value);
-		} else {
-			// Handle empty directory gracefully - this is normal and not an error
-			tableData.value = [];
-			// Set default values for empty directory
-			pageSize.value = PAGE_SIZE;
-			totalPages.value = 0;
-			totalItems.value = 0;
-			totalFileCount.value = 0;
-			totalFolderCount.value = 0;
-			cumulativeFileSize.value = "0 B";
-
-			// Only throw an error if there's an actual error code and message
-			if (resp.data.code != 200 && resp.data.error != "") {
-				throw new Error(resp.data.error);
-			}
-		}
-	} catch (error) {
-		// Revert the current directory value if the directory change fails
-		currentDirectory.value = oldCurrentDirectory;
-		// Check the backend health
-		await fetchBackendServiceStatus();
-		// Return an error
-		throw new Error(`Error received from the backend while listing: ${currentDirectory.value}<br>${error.message}`);
-	}
-};
-
-/**
  * Function to handle page change event.
  *
  * @param {number} page - The new page number.
@@ -733,23 +764,29 @@ const listDir = async () => {
  */
 const handlePageChange = async (page: number) => {
 	console.log('handlePageChange: %d', page);
+	const path = currentDirectory.value;
+	const version = ++listingVersion;
+	let items;
 	try {
-		const resp = await getPagedItemsInDir(currentDirectory.value, page, PAGE_SIZE);
-		if (resp.data.items != null) {
-			tableData.value = resp.data.items;
-		} else {
-			// Handle empty directory gracefully - this is normal and not an error
-			tableData.value = [];
-			// Only throw an error if there's an actual error code and message
-			if (resp.data.code != 200 && resp.data.error != "") {
-				throw new Error(resp.data.error);
-			}
+		const resp = await getPagedItemsInDir(path, page, PAGE_SIZE);
+		// Handle empty directory gracefully - this is normal and not an error.
+		// Only an actual error code and message is an error.
+		if (resp.data.items == null && resp.data.code != 200 && resp.data.error != "") {
+			throw new Error(resp.data.error);
 		}
+		items = resp.data.items ?? [];
 	} catch (error) {
+		// Another directory or page was shown meanwhile; this one is moot.
+		if (version !== listingVersion) return;
 		// Check backend health and show error
-		await fetchBackendServiceStatus();
-		throw new Error(`Error received from the backend while listing: ${currentDirectory.value}<br>${error.message}`);
+		fetchBackendServiceStatus();
+		// The message is rendered as HTML; escape the path and the backend's error.
+		displayErrorMessage(new Error(`Error received from the backend while listing: ${escapeHtml(path)}<br>${escapeHtml(error.message)}`));
+		return;
 	}
+	// Another directory or page was shown meanwhile; do not overwrite it.
+	if (version !== listingVersion) return;
+	tableData.value = items;
 	currentPage.value = page;
 };
 
@@ -819,7 +856,8 @@ async function prepareUploadCandidates(payload) {
 			payload.kind === 'items' ? payload.items : payload.files
 		);
 	} catch (err) {
-		displayErrorMessage('Failed to read selection', err);
+		// The message is rendered as HTML.
+		displayErrorMessage(new Error(`Failed to read selection: ${escapeHtml(err?.message ?? String(err))}`));
 		return;
 	}
 	if (!items.length) return;
@@ -857,7 +895,8 @@ async function onUploadConfirm(decisions) {
 	try {
 		await uploadService.start(destDir, decisions);
 	} catch (err) {
-		displayErrorMessage('Upload failed', err);
+		// The message is rendered as HTML.
+		displayErrorMessage(new Error(`Upload failed: ${escapeHtml(err?.message ?? String(err))}`));
 	}
 	// The directory refresh is driven by the status watcher below, not here:
 	// an upload that is paused and later resumed finishes inside resumeAll()'s
@@ -874,7 +913,7 @@ watch(
 	() => uploadService.state.status,
 	(status) => {
 		if (status === 'completed') {
-			listDir();
+			loadDirectory(currentDirectory.value);
 		}
 	}
 );
