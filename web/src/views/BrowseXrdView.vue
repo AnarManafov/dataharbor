@@ -448,58 +448,11 @@ const selectDir = async (row: { type: string; name: string; }) => {
 				}
 			}
 		} else {
-			// Regular directory navigation
-			// IMPORTANT: Calculate the target path but DON'T update currentDirectory yet
-			// We need to verify user has permission to access this directory first
-			const targetPath = joinPaths(currentDirectory.value, row.name);
-			console.log('Attempting to navigate to: %s', targetPath);
-
-			try {
-				// Show loading state but DON'T clear tableData yet
-				// If navigation fails (e.g., access denied), the user stays in the current
-				// directory with its listing intact, avoiding a stuck empty state (GH-44)
-				tableLoading.value = true;
-
-				// Try to list the target directory BEFORE navigating
-				// This will trigger authorization check and fail fast if user doesn't have access
-				const resp = await getItemsInDir(targetPath);
-
-				// Success! User has permission, now we can safely navigate
-				currentDirectory.value = targetPath;
-				console.log('selectDir: %s', currentDirectory.value);
-
-				// Update the table with the new directory contents
-				if (resp.data.items != null) {
-					tableData.value = resp.data.items;
-					pageSize.value = resp.data.pageSize;
-					totalPages.value = resp.data.totalPages;
-					totalItems.value = resp.data.totalItems;
-					totalFileCount.value = resp.data.totalFileCount;
-					totalFolderCount.value = resp.data.totalFolderCount;
-					cumulativeFileSize.value = filters.prettyBytes(resp.data.cumulativeFileSize);
-					if (resp.data.queryTimeMs != null) updateQueryTime(resp.data.queryTimeMs);
-				} else {
-					tableData.value = [];
-				}
-
-				// Push the new path to the router ONLY after successful navigation
-				routerPushNewPath(currentDirectory.value);
-			} catch (error) {
-				// Authorization or other error occurred
-				// currentDirectory.value is unchanged, so no path corruption
-				console.error('Failed to navigate to directory:', targetPath, error);
-
-				// The error will be displayed by the global error handler (auth:access-denied event)
-				// or by the API error normalization in api.js
-				ElMessage({
-					message: error.message || 'You do not have permission to access this directory',
-					type: 'error',
-					duration: 5000,
-					showClose: true
-				});
-			} finally {
-				tableLoading.value = false;
-			}
+			// Regular directory navigation. The route guard lists the target
+			// before the navigation goes through, so a directory the user may
+			// not read fails fast and the current listing stays intact (GH-44).
+			// Listing it here as well would ask the backend twice.
+			routerPushNewPath(joinPaths(currentDirectory.value, row.name));
 		}
 	} else {
 		// File selected - redirect to download handler
