@@ -36,6 +36,7 @@ make test              # All backend tests with coverage report
 make test-race         # Race detection (requires CGO_ENABLED=1 internally)
 make test-integration  # Tests in app/test/ only
 make test-benchmark    # Benchmarks in app/test/
+make test-frontend     # Frontend unit tests (Vitest, web/src/**/*.test.js)
 
 make lint vet fmt      # Code quality (golangci-lint, go vet, go fmt)
 make api-lint          # Lint api/openapi.yaml (OpenAPI 3.1)
@@ -208,7 +209,7 @@ type(scope): description
 
 4. **Vuex + Pinia coexist**: Both registered in `main.js`. Vuex handles real auth state. Pinia is only a scaffold. Don't mix them for the same concern.
 
-5. **No frontend linting or tests**: ESLint/Prettier not configured. Vitest referenced but unconfigured. Be consistent with existing patterns.
+5. **Frontend tests yes, linting no**: Vitest unit tests exist (`make test-frontend`, files `web/src/**/*.test.js`, config in `web/vitest.config.js`). ESLint/Prettier are still not configured. Be consistent with existing patterns.
 
 6. **CGO disabled for production**: Build uses `CGO_ENABLED=0`. Don't add dependencies requiring CGO. Race tests re-enable it.
 

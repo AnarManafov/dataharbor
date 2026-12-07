@@ -95,53 +95,31 @@ make test-race
 
 ## Frontend Testing (Vue.js)
 
-### Current Test Structure
+Frontend unit tests use [Vitest](https://vitest.dev/) with the `jsdom` environment. The config is
+`web/vitest.config.js`, which reuses `web/vite.config.js` (plugins, the `@` alias, version defines).
 
-```text
-web/
-├── src/
-│   ├── components/
-│   │   └── __tests__/
-│   │       ├── FileExplorer.test.js
-│   │       └── LoginForm.test.js
-│   ├── composables/
-│   │   └── __tests__/
-│   │       ├── useAuth.test.js
-│   │       └── useFileOps.test.js
-│   └── stores/
-│       └── __tests__/
-│           ├── auth.test.js
-│           └── files.test.js
-├── tests/
-│   ├── unit/
-│   ├── integration/
-│   └── e2e/
-└── vitest.config.js
-```
+Test files sit next to the code they test and match `web/src/**/*.test.js`, for example:
+
+- `web/src/utils/browsePath.test.js`
+- `web/src/router/browse.test.js`
 
 ### Running Frontend Tests
 
 ```bash
-cd web
+# From the repo root
+make test-frontend
 
-# Run all tests
-npm test
+# Same, via the npm workspace
+npm test -w web
 
-# Run tests in watch mode
-npm run test:watch
+# Watch mode
+npm run test:watch -w web
 
-# Run tests with coverage
-npm run test:coverage
-
-# Run specific test file
-npm test -- FileExplorer.test.js
-
-# Run e2e tests
-npm run test:e2e
-
-# Run tests in CI mode
-npm run test:ci
+# Run one file
+npm test -w web -- src/utils/browsePath.test.js
 ```
+
+The Frontend CI workflow (`.github/workflows/frontend.yml`) runs `npm test -w web`.
 
 ## Test Commands Summary
 
@@ -150,6 +128,9 @@ npm run test:ci
 ```bash
 # Quick test run (backend)
 make test
+
+# Frontend unit tests
+make test-frontend
 
 # Full coverage report
 make test-coverage-html
@@ -162,10 +143,7 @@ make test-coverage-html
 cd app && go test -v ./controller -run TestSpecificFunction
 
 # Frontend: Run single test file in watch mode
-npm test -- --watch FileExplorer.test.js
-
-# Frontend: Debug mode
-npm run test:debug
+npm run test:watch -w web -- src/utils/browsePath.test.js
 ```
 
 ---

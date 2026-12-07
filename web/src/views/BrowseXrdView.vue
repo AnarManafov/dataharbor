@@ -97,6 +97,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { Folder, Document, Download, Upload as UploadIcon } from '@element-plus/icons-vue';
 import { useStorage } from '@vueuse/core'
 import { displayErrorMessage, joinPaths } from '@/utils/utils';
+import { pathToSegments, segmentsToPath } from '@/utils/browsePath';
 import Toolbar from '../components/partials/BrowserXrdToolbar.vue';
 import FileTable from '../components/partials/BrowserXrdFileTable.vue';
 import { DownloadService } from '@/services/downloadService';
@@ -330,7 +331,9 @@ onMounted(() => {
 	// This needs to be done before any other browsing operation.
 	getInitialDirPath()
 		.then(resp => {
-			let homeDir = resp.data.data
+			// Normalise the configured initial dir ("/data/" -> "/data") so it
+			// compares equal to paths read back from the URL (segmentsToPath).
+			let homeDir = segmentsToPath(resp.data.data)
 			initialPath.value = homeDir
 			fetchVFSStat(homeDir)
 
@@ -341,15 +344,8 @@ onMounted(() => {
 			// directory rather than the persisted currentDirectory: that path may
 			// no longer be accessible after a backend restart / re-login, and
 			// restoring it desynced the listing from the path bar.
-			let targetPath = homeDir;
-			if (props.path) {
-				try {
-					targetPath = decodeURIComponent(props.path);
-				} catch (e) {
-					console.warn('Failed to decode path prop:', props.path, e);
-					targetPath = props.path;
-				}
-			}
+			// props.path is already decoded by Vue Router; a bare /browse gives '/'.
+			const targetPath = props.path && props.path !== '/' ? props.path : homeDir;
 
 			// Single authoritative load: loadDirectory sets currentDirectory and
 			// lists it, so the path bar, the stored path and the listing all agree.
@@ -621,21 +617,10 @@ const fetchVFSStat = (path: string = '/') => {
  */
 onBeforeRouteUpdate((to, from, next) => {
 	console.debug('onBeforeRouteUpdate to: %o, from: %o', to, from);
-	let path = to.params.path || initialPath.value;
-	if (Array.isArray(path)) {
-		path = path.join('/');
-	}
-
-	// Decode the path parameter if it was encoded
-	if (path && path !== initialPath.value) {
-		try {
-			path = decodeURIComponent(path);
-		} catch (e) {
-			console.warn('Failed to decode path parameter:', path, e);
-		}
-	}
-
-	loadDirectory(path);
+	// Vue Router has already decoded the segments; a bare /browse means the
+	// initial directory.
+	const path = segmentsToPath(to.params.path);
+	loadDirectory(path !== '/' ? path : initialPath.value);
 	next();
 });
 
@@ -648,9 +633,9 @@ onBeforeRouteUpdate((to, from, next) => {
 const loadDirectory = async (path) => {
 	let pathTmp = path || initialPath.value;
 	if (Array.isArray(pathTmp)) {
-		path = pathTmp.join('/');
+		pathTmp = pathTmp.join('/');
 	}
-	currentDirectory.value = path;
+	currentDirectory.value = pathTmp;
 	// Show the loading spinner
 	tableLoading.value = true;
 	// Clear the table while loading to avoid showing the old data and a big empty table
@@ -678,9 +663,9 @@ const routerPushNewPath = (_path) => {
 		pathTmp = pathTmp.join('/');
 	}
 
-	// Encode the path for URL safety
-	const encodedPath = encodeURIComponent(pathTmp);
-	router.push({ name: 'browse', params: { path: encodedPath } });
+	// Pass real segments; Vue Router encodes each one, so the URL reads
+	// /browse/ceres/cool/slivova rather than one %2F-encoded string.
+	router.push({ name: 'browse', params: { path: pathToSegments(pathTmp) } });
 };
 
 /**

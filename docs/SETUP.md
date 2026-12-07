@@ -208,8 +208,11 @@ make test-coverage-html
 #### Frontend Tests
 
 ```shell
-cd web
-npm test  # If test framework is configured
+# From the repo root
+make test-frontend
+
+# Or via the npm workspace
+npm test -w web
 ```
 
 ## Development Tools and Scripts
