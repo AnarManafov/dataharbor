@@ -128,6 +128,10 @@ const isBackendOnline = ref(false);
 // Set once the initial directory has been resolved and loaded on mount. Guards
 // the reconnect watcher below from racing that first load (see its comment).
 const initialLoadDone = ref(false);
+// Set once the server's initial directory is known. Until then a bare /browse
+// cannot be resolved to a directory, so route updates are not loaded; the mount
+// load reads the route when the initial directory arrives.
+let initialDirResolved = false;
 // Set when the backend goes offline, so the watcher below reloads the listing
 // only on a genuine reconnect and not on the first health check after mount.
 let connectionLost = false;
@@ -343,6 +347,7 @@ onMounted(() => {
 			// compares equal to paths read back from the URL (segmentsToPath).
 			let homeDir = segmentsToPath(resp.data.data)
 			initialPath.value = homeDir
+			initialDirResolved = true
 			fetchVFSStat(homeDir)
 
 			// Resolve where to land. The route path (props.path) is the source of
@@ -353,6 +358,8 @@ onMounted(() => {
 			// no longer be accessible after a backend restart / re-login, and
 			// restoring it desynced the listing from the path bar.
 			// props.path is already decoded by Vue Router; a bare /browse gives '/'.
+			// It follows the route, so a navigation made while the initial
+			// directory was still being fetched is the one that is loaded here.
 			const targetPath = props.path && props.path !== '/' ? props.path : homeDir;
 
 			// Single authoritative load: loadDirectory lists the directory and,
@@ -586,6 +593,10 @@ const fetchVFSStat = (path: string = '/') => {
 let latestNavigation = 0;
 onBeforeRouteUpdate(async (to) => {
 	console.debug('onBeforeRouteUpdate to: %o', to);
+	// Before the initial directory is known there is nothing to resolve a
+	// bare /browse against. Let the navigation through; the mount load picks
+	// the final route up.
+	if (!initialDirResolved) return;
 	// Vue Router has already decoded the segments; a bare /browse means the
 	// initial directory.
 	const navigation = ++latestNavigation;
