@@ -90,16 +90,17 @@
 </template>
 
 <script lang="ts" setup>
-import { getInitialDirPath, getItemsInDir, getBackendHealth, getPagedItemsInDir, getVirtualFSStat, pingXrd, getTransferLimits } from '@/api/api';
+import { getNamespaces, getItemsInDir, getBackendHealth, getPagedItemsInDir, getVirtualFSStat, pingXrd, getTransferLimits } from '@/api/api';
 import { onMounted, onBeforeUnmount, ref, watch, getCurrentInstance, computed } from 'vue';
-import { useRouter, onBeforeRouteUpdate } from 'vue-router';
+import { useRouter, onBeforeRouteUpdate, isNavigationFailure, NavigationFailureType } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Folder, Document, Download, Upload as UploadIcon } from '@element-plus/icons-vue';
 import { useStorage } from '@vueuse/core'
 import { displayErrorMessage, joinPaths } from '@/utils/utils';
 import { escapeHtml } from '@/utils/escapeHtml';
-import { pathToSegments, segmentsToPath } from '@/utils/browsePath';
+import { segmentsToPath, browseLocation, parseBrowseParams, resolveBrowseTarget } from '@/utils/browsePath';
 import { createDirectoryLoader } from '@/utils/directoryLoader';
+import { installNavigationCounter } from '@/utils/navigationCounter';
 import Toolbar from '../components/partials/BrowserXrdToolbar.vue';
 import FileTable from '../components/partials/BrowserXrdFileTable.vue';
 import { DownloadService } from '@/services/downloadService';
@@ -111,6 +112,12 @@ import { uploadService } from '@/services/uploadService';
 
 // Define props
 const props = defineProps({
+	// Storage namespace from the URL (/browse/<ns>/...); '' on a bare /browse.
+	ns: {
+		type: String,
+		required: false,
+		default: ''
+	},
 	path: {
 		type: String,
 		required: false,
@@ -132,9 +139,21 @@ const initialLoadDone = ref(false);
 // cannot be resolved to a directory, so route updates are not loaded; the mount
 // load reads the route when the initial directory arrives.
 let initialDirResolved = false;
+// Storage namespaces published by the backend; the first is the default. Only
+// a URL concept for now: the API is called with the absolute path alone.
+// Entries are { name, initialDir } with initialDir normalised.
+let namespaceList: { name: string; initialDir: string }[] = [];
+const currentNamespace = ref("");
+// fullPath of a URL replace whose directory is already listed, so the route
+// guard lets it through without listing it again.
+let quietReplaceTarget: string | null = null;
 // Set when the backend goes offline, so the watcher below reloads the listing
 // only on a genuine reconnect and not on the first health check after mount.
 let connectionLost = false;
+// Set when the view unmounts. Requests started before that may still answer;
+// their continuations must not drive the global router or raise toasts on the
+// page the user went to.
+let unmounted = false;
 const vfsStat = ref(null);
 
 const { updateLatency, updateQueryTime, _isPinging } = useNetworkStats();
@@ -277,10 +296,10 @@ watch(isBackendOnline, async (newValue) => {
 /**
  * Function to fetch the backend service status.
  *
- * @returns {void}
+ * @returns {Promise<void>} Settles once isBackendOnline is updated.
  */
-const fetchBackendServiceStatus = (): void => {
-	getBackendHealth()
+const fetchBackendServiceStatus = (): Promise<void> => {
+	return getBackendHealth()
 		.then(resp => {
 			isBackendOnline.value = (resp.data.data == 'ok') ? true : false;
 		})
@@ -311,14 +330,115 @@ const fetchXrdLatency = (): void => {
 };
 
 /**
+ * Retrieves the storage namespaces with their initial directories (one request
+ * that gates all browsing) and loads the directory the URL names, falling back
+ * to the default namespace's initial directory. Puts the namespace and
+ * directory into the URL when it lacked them.
+ *
+ * Called on mount and retried from the periodic health check until it
+ * succeeds, so a failed first request does not leave the view dead until a
+ * page reload. It is a no-op while a request is in flight and once the
+ * namespaces are known, so the directory is listed exactly once. Only the
+ * first failure is reported to the user. The reconnect watcher does not
+ * list the directory again: initialLoadDone is only set by this load.
+ */
+let namespacesLoading = false;
+let namespacesLoadFailed = false;
+const loadNamespaces = (): void => {
+	if (unmounted || initialDirResolved || namespacesLoading) return;
+	// Get the namespaces and the initial directory in one request.
+	// This needs to be done before any other browsing operation.
+	namespacesLoading = true
+	getNamespaces()
+		.then(async resp => {
+			if (unmounted) return;
+			const namespaces = Array.isArray(resp.data?.data) ? resp.data.data : [];
+			if (namespaces.length === 0) {
+				throw new Error('The backend published no storage namespace to browse.');
+			}
+			// Normalise the configured initial dirs ("/data/" -> "/data") so they
+			// compare equal to paths read back from the URL (segmentsToPath).
+			namespaceList = namespaces.map(entry => ({
+				name: entry.name,
+				initialDir: segmentsToPath(entry.initialDir)
+			}));
+			initialDirResolved = true
+
+			// Resolve where to land. The route (props.ns, props.path) is the
+			// source of truth for "stay where you were" across a reload, since
+			// navigation keeps it in the URL. When the path is absent — e.g. an
+			// OIDC re-login redirected away and dropped it — fall back to the
+			// server's initial directory rather than the persisted
+			// currentDirectory: that path may no longer be accessible after a
+			// backend restart / re-login, and restoring it desynced the listing
+			// from the path bar. A bare /browse, a namespace without a path and
+			// an unknown namespace all land on the default namespace's initial
+			// directory.
+			// The props follow the route, so a navigation made while the
+			// namespaces were still being fetched is the one that is loaded here.
+			const target = resolveTarget({ ns: props.ns, path: props.path });
+			if (target.unknownNamespace) showUnknownNamespace(props.ns);
+			setCurrentNamespace(target.namespace);
+			const homeDir = initialPath.value
+			fetchVFSStat(homeDir)
+
+			// Single authoritative load: loadDirectory lists the directory and,
+			// on success, sets currentDirectory, so the path bar, the stored path
+			// and the listing all agree.
+			const result = await loadDirectory(target.path)
+			if (unmounted) return;
+			initialLoadDone.value = true
+			if (result.status === 'failed') {
+				// A reload or pasted link to a directory that cannot be listed.
+				// There is no previous directory to stay in, so show the initial
+				// directory instead of a stale persisted path over an empty table.
+				currentDirectory.value = homeDir
+				tableData.value = []
+				if (target.path !== homeDir) {
+					// The route guard lists the initial directory. When that
+					// fails as well, the guard aborts the navigation; put the
+					// initial directory into the URL anyway, so that the URL
+					// and the path bar agree.
+					const location = browseLocation(target.namespace, homeDir)
+					const failure = await router.replace(location)
+					if (!unmounted && isNavigationFailure(failure, NavigationFailureType.aborted)) {
+						replaceUrlQuietly(location)
+					}
+					return
+				}
+			}
+			// Put the namespace and directory into the URL (/browse ->
+			// /browse/<ns>/<initial dir>) without listing the directory again.
+			if (result.status !== 'stale' && !target.canonical) {
+				replaceUrlQuietly(browseLocation(target.namespace, target.path))
+			}
+		})
+		.catch((error) => {
+			if (!error || unmounted) return
+			// Report the first failure only: a retry that fails again stays
+			// quiet instead of raising the same error every health check.
+			if (namespacesLoadFailed) {
+				console.debug('Retrying the namespaces failed again: %o', error)
+				return
+			}
+			namespacesLoadFailed = true
+			displayErrorMessage(error)
+			// Force check the backend health
+			fetchBackendServiceStatus()
+		})
+		.finally(() => {
+			namespacesLoading = false
+		})
+}
+
+/**
  * This function is called when the component is mounted.
  * It performs the following tasks:
  * 1. Sends a health check to the backend service periodically.
  * 2. Makes an immediate call to fetch the backend service status.
- * 3. Retrieves the initial directory path and sets it as the current directory if there is no value in the storage.
- * 4. Sets the initial path value to the home directory.
- * 5. Retrieves the Xrd host name.
- * 6. Handles any errors that occur during the process, displaying an error message and forcing a backend service health check.
+ * 3. Loads the namespaces and the directory the URL names (loadNamespaces).
+ *    Until that succeeds, each periodic health check that finds the backend
+ *    online retries it.
  */
 onMounted(() => {
 	// Listen for authorization errors from API interceptor
@@ -339,56 +459,17 @@ onMounted(() => {
 		window.removeEventListener('auth:access-denied', handleAuthDenied);
 	});
 
-	// Get the initial directory path.
-	// This needs to be done before any other browsing operation.
-	getInitialDirPath()
-		.then(async resp => {
-			// Normalise the configured initial dir ("/data/" -> "/data") so it
-			// compares equal to paths read back from the URL (segmentsToPath).
-			let homeDir = segmentsToPath(resp.data.data)
-			initialPath.value = homeDir
-			initialDirResolved = true
-			fetchVFSStat(homeDir)
-
-			// Resolve where to land. The route path (props.path) is the source of
-			// truth for "stay where you were" across a reload, since navigation
-			// keeps it in the URL. When it is absent — e.g. an OIDC re-login
-			// redirected away and dropped it — fall back to the server's initial
-			// directory rather than the persisted currentDirectory: that path may
-			// no longer be accessible after a backend restart / re-login, and
-			// restoring it desynced the listing from the path bar.
-			// props.path is already decoded by Vue Router; a bare /browse gives '/'.
-			// It follows the route, so a navigation made while the initial
-			// directory was still being fetched is the one that is loaded here.
-			const targetPath = props.path && props.path !== '/' ? props.path : homeDir;
-
-			// Single authoritative load: loadDirectory lists the directory and,
-			// on success, sets currentDirectory, so the path bar, the stored path
-			// and the listing all agree.
-			const result = await loadDirectory(targetPath)
-			initialLoadDone.value = true
-			if (result.status === 'failed') {
-				// A reload or pasted link to a directory that cannot be listed.
-				// There is no previous directory to stay in, so show the initial
-				// directory instead of a stale persisted path over an empty table.
-				currentDirectory.value = homeDir
-				tableData.value = []
-				if (targetPath !== homeDir) {
-					router.replace({ name: 'browse', params: { path: pathToSegments(homeDir) } })
-				}
-			}
-		})
-		.catch((error) => {
-			if (error) {
-				displayErrorMessage(error)
-				// Force check the backend health
-				fetchBackendServiceStatus()
-			}
-		})
+	loadNamespaces()
 
 	// Send a health check periodically
 	interval = window.setInterval(() => {
-		fetchBackendServiceStatus();
+		// Until the namespaces are known, retry them once the health check
+		// finds the backend online. Not left to the isBackendOnline watcher:
+		// it fires only on a change, and the namespaces request can fail on
+		// its own (500, timeout) while the health check stays fine.
+		fetchBackendServiceStatus().then(() => {
+			if (!initialDirResolved && isBackendOnline.value) loadNamespaces();
+		});
 		fetchXrdLatency();
 	}, 60000);
 	// Make the first call immediately
@@ -587,28 +668,47 @@ const fetchVFSStat = (path: string = '/') => {
  * directories: a click, the breadcrumb, back/forward. Lists the target first
  * and lets the navigation through only when that succeeds. A failed listing
  * aborts the navigation, so the URL, the path bar and the table all stay on
- * the previous directory.
+ * the previous directory. A listing is committed only while its navigation is
+ * still the one going through.
  * @param {Object} to - The new route that we are navigating to.
  */
-let latestNavigation = 0;
+// Counts the navigations the router starts (already installed by the app
+// router, ahead of its auth guard). A guard load whose navigation is no longer
+// the latest is dropped, so the table never shows a directory the URL does not.
+const latestNavigation = installNavigationCounter(router);
 onBeforeRouteUpdate(async (to) => {
 	console.debug('onBeforeRouteUpdate to: %o', to);
-	// Before the initial directory is known there is nothing to resolve a
-	// bare /browse against. Let the navigation through; the mount load picks
-	// the final route up.
+	// Before the namespaces and the initial directory are known there is
+	// nothing to resolve a bare /browse against. Let the navigation through;
+	// the mount load picks the final route up.
 	if (!initialDirResolved) return;
-	// Vue Router has already decoded the segments; a bare /browse means the
-	// initial directory.
-	const navigation = ++latestNavigation;
-	const path = segmentsToPath(to.params.path);
-	const result = await loadDirectory(path !== '/' ? path : initialPath.value);
+	// The mount load already listed this directory; it only fixes the URL.
+	if (quietReplaceTarget !== null && to.fullPath === quietReplaceTarget) return;
+	// Vue Router has already decoded the segments.
+	const parsed = parseBrowseParams(to.params);
+	const target = resolveTarget(parsed);
+	if (target.unknownNamespace) {
+		showUnknownNamespace(parsed.ns);
+		return false;
+	}
+	// A bare /browse or /browse/<ns>: go to the namespace's initial directory
+	// instead. The redirected navigation comes back here and lists it.
+	if (!target.canonical) return browseLocation(target.namespace, target.path);
+	const navigation = latestNavigation();
+	const isCurrent = () => navigation === latestNavigation();
+	let result = await loadDirectory(target.path, { isCurrent });
+	// 'stale' while this navigation is still the latest: a refresh of the
+	// current directory (an upload finished, the backend came back) started
+	// meanwhile and took the listing over. The user's navigation wins: list
+	// the target again.
+	while (result.status === 'stale' && isCurrent()) {
+		result = await loadDirectory(target.path, { isCurrent });
+	}
 	if (result.status === 'failed') return false;
-	// 'stale': a newer load owns the listing now. When that is a newer
-	// navigation, the router has already cancelled this one; answering false
-	// as well would make it step the history back a second time. When it is a
-	// refresh of the current directory, abort, or the URL would end up over a
-	// listing that is not its own.
-	if (result.status === 'stale' && navigation === latestNavigation) return false;
+	if (result.status === 'loaded') setCurrentNamespace(target.namespace);
+	// 'stale' or 'cancelled': the router has started another navigation and
+	// cancelled this one already; answering false as well would make it step
+	// the history back a second time.
 });
 
 /**
@@ -681,14 +781,17 @@ const directoryLoader = createDirectoryLoader({ fetchListing, commit: applyListi
  *   when it answers false the result is dropped silently ('cancelled').
  * @returns {Promise<{status: 'loaded' | 'failed' | 'stale' | 'cancelled', error?: Error}>}
  */
-const loadDirectory = async (path, options = {}) => {
+const loadDirectory = async (path, options: { isCurrent?: () => boolean } = {}) => {
 	let pathTmp = path || initialPath.value;
 	if (Array.isArray(pathTmp)) {
 		pathTmp = pathTmp.join('/');
 	}
 	// Show the loading spinner. The table keeps the previous listing meanwhile.
 	tableLoading.value = true;
-	const result = await directoryLoader(pathTmp, options);
+	// A listing that answers after the view has unmounted is dropped silently.
+	const result = await directoryLoader(pathTmp, {
+		isCurrent: () => !unmounted && (!options.isCurrent || options.isCurrent())
+	});
 	// A newer load is in flight and owns the spinner.
 	if (result.status === 'stale') return result;
 	tableLoading.value = false;
@@ -710,14 +813,67 @@ const loadDirectory = async (path, options = {}) => {
  */
 const routerPushNewPath = (_path) => {
 	console.log('routerPushNewPath: %s', _path);
+	// Until the namespaces have arrived there is no namespace to put into the
+	// URL, and a URL without one would read the first directory as the
+	// namespace. Ignore the click: when the backend is down the view already
+	// reports it, and when it is slow the mount load lands the user shortly.
+	if (!initialDirResolved || currentNamespace.value === '') {
+		console.debug('routerPushNewPath: namespaces not known yet, ignoring %s', _path);
+		return;
+	}
 	let pathTmp = _path || initialPath.value;
 	if (Array.isArray(pathTmp)) {
 		pathTmp = pathTmp.join('/');
 	}
 
 	// Pass real segments; Vue Router encodes each one, so the URL reads
-	// /browse/ceres/cool/slivova rather than one %2F-encoded string.
-	router.push({ name: 'browse', params: { path: pathToSegments(pathTmp) } });
+	// /browse/hebe/ceres/cool/slivova rather than one %2F-encoded string.
+	router.push(browseLocation(currentNamespace.value, pathTmp));
+};
+
+/**
+ * Resolves the directory a browse URL stands for against the namespaces the
+ * backend published. Only valid once initialDirResolved is set.
+ *
+ * @param {{ ns: string, path: string }} parsed - The namespace and path from the URL.
+ */
+const resolveTarget = (parsed: { ns: string; path: string }) =>
+	resolveBrowseTarget(parsed, namespaceList);
+
+/**
+ * Makes a namespace the current one: URLs built by the view carry it, and the
+ * home button, breadcrumb and ".." use its initial directory.
+ *
+ * @param {string} name - A namespace the backend published.
+ */
+const setCurrentNamespace = (name: string) => {
+	const entry = namespaceList.find(n => n.name === name) ?? namespaceList[0];
+	currentNamespace.value = entry.name;
+	initialPath.value = entry.initialDir;
+};
+
+/**
+ * Replaces the URL with the location of the directory that is already listed,
+ * without the route guard listing it a second time.
+ */
+const replaceUrlQuietly = async (location) => {
+	const target = router.resolve(location).fullPath;
+	quietReplaceTarget = target;
+	try {
+		await router.replace(location);
+	} finally {
+		if (quietReplaceTarget === target) quietReplaceTarget = null;
+	}
+};
+
+/**
+ * Reports a namespace from the URL that the backend does not know.
+ *
+ * @param {string} ns - The namespace as it appeared in the URL.
+ */
+const showUnknownNamespace = (ns: string) => {
+	// The message is rendered as HTML and the namespace comes from the URL.
+	displayErrorMessage(new Error(`Unknown storage namespace in the URL: ${escapeHtml(ns)}`));
 };
 
 /**
@@ -740,8 +896,9 @@ const handlePageChange = async (page: number) => {
 		}
 		items = resp.data.items ?? [];
 	} catch (error) {
-		// Another directory or page was shown meanwhile; this one is moot.
-		if (version !== listingVersion) return;
+		// Another directory or page was shown meanwhile, or the view is gone;
+		// this one is moot.
+		if (unmounted || version !== listingVersion) return;
 		// Check backend health and show error
 		fetchBackendServiceStatus();
 		// The message is rendered as HTML; escape the path and the backend's error.
@@ -756,9 +913,10 @@ const handlePageChange = async (page: number) => {
 
 /**
  * Called before the component is unmounted.
- * Clears the interval if it exists.
+ * Stops late responses from acting and clears the interval if it exists.
  */
 onBeforeUnmount(() => {
+	unmounted = true;
 	if (interval) {
 		clearInterval(interval);
 	}
@@ -810,6 +968,12 @@ async function onFilesDropped(payload) {
 }
 
 async function prepareUploadCandidates(payload) {
+	// Until the first directory is listed, currentDirectory may still hold the
+	// previous session's path, which is not the one on screen.
+	if (!initialLoadDone.value) {
+		ElMessage.warning('Please wait until the directory has loaded');
+		return;
+	}
 	if (!currentDirectory.value) {
 		ElMessage.warning('Please select a destination directory first');
 		return;

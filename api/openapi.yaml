@@ -430,6 +430,40 @@ paths:
                   message: {type: string, const: success}
         '401': {$ref: '#/components/responses/Unauthorized'}
 
+  /api/v1/xrd/namespaces:
+    get:
+      operationId: getNamespaces
+      tags: [files]
+      summary: List browsable namespaces
+      description: >-
+        Namespaces are the first path segment of browse URLs
+        (`/browse/<name>/<path...>`). Today there is exactly one entry, named
+        by `xrd.namespace` (charset `[a-z0-9-]`) and rooted at
+        `xrd.initial_dir`. Other endpoints still take absolute paths.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: The list of namespaces (currently one element).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, data, message]
+                additionalProperties: false
+                properties:
+                  code: {type: integer, const: 200}
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, initialDir]
+                      additionalProperties: false
+                      properties:
+                        name: {type: string, pattern: '^[a-z0-9][a-z0-9-]*$', maxLength: 63}
+                        initialDir: {type: string}
+                  message: {type: string, const: success}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
   /api/v1/xrd/hostname:
     get:
       operationId: getHostname

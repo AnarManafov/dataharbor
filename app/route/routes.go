@@ -84,6 +84,7 @@ func SetupRouter(r *gin.Engine) {
 	// XRootD file system exploration and download endpoints
 	v1.GET("/xrd/ls", controller.ListDirectory)
 	v1.GET("/xrd/initialDir", controller.FetchInitialDir)
+	v1.GET("/xrd/namespaces", controller.FetchNamespaces)
 	handleStreaming(v1, http.MethodGet, "/xrd/download", controller.DownloadFile)
 	v1.GET("/xrd/hostname", controller.FetchHostName)
 	v1.GET("/xrd/vstat", controller.FetchVirtualFSStat)

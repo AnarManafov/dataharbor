@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { createRouter, createMemoryHistory } from "vue-router";
-import { pathToSegments } from "@/utils/browsePath";
+import { browseLocation } from "@/utils/browsePath";
 
 // Keep the real route definitions but avoid loading views, components and
 // composables (Element Plus, CSS, auth side effects) that the test does not need.
@@ -30,28 +30,36 @@ describe("browse route", () => {
     expect(typeof browse.props).toBe("function");
   });
 
-  it("resolves a path to real path segments", () => {
-    const r = router.resolve({
-      name: "browse",
-      params: { path: pathToSegments("/ceres/cool/slivova") },
-    });
-    expect(r.fullPath).toBe("/browse/ceres/cool/slivova");
+  it("resolves a namespace and a path to real path segments", () => {
+    const r = router.resolve(browseLocation("hebe", "/ceres/cool/slivova"));
+    expect(r.fullPath).toBe("/browse/hebe/ceres/cool/slivova");
   });
 
-  it("resolves the URL back to the same path", () => {
-    const { resolved, props } = propsFor("/browse/ceres/cool/slivova");
+  it("resolves the URL back to the same namespace and path", () => {
+    const { resolved, props } = propsFor("/browse/hebe/ceres/cool/slivova");
     expect(resolved.name).toBe("browse");
-    expect(props.path).toBe("/ceres/cool/slivova");
+    expect(props).toEqual({ ns: "hebe", path: "/ceres/cool/slivova" });
   });
 
-  it("maps /browse to the root directory", () => {
-    expect(propsFor("/browse").props.path).toBe("/");
-    expect(propsFor("/browse/").props.path).toBe("/");
+  it("maps /browse to no namespace and the root directory", () => {
+    expect(propsFor("/browse").props).toEqual({ ns: "", path: "/" });
+    expect(propsFor("/browse/").props).toEqual({ ns: "", path: "/" });
+  });
+
+  it("maps /browse/<ns> to the namespace and the root directory", () => {
+    expect(propsFor("/browse/hebe").props).toEqual({ ns: "hebe", path: "/" });
+    expect(propsFor("/browse/hebe/").props).toEqual({ ns: "hebe", path: "/" });
+    expect(router.resolve(browseLocation("hebe", "/")).fullPath).toBe("/browse/hebe");
+  });
+
+  it("keeps a directory named like the namespace in the path", () => {
+    expect(propsFor("/browse/hebe/hebe/x").props).toEqual({ ns: "hebe", path: "/hebe/x" });
+    expect(router.resolve(browseLocation("hebe", "/hebe/x")).fullPath).toBe("/browse/hebe/hebe/x");
   });
 
   it("handles a dotted last segment", () => {
-    const r = router.resolve({ name: "browse", params: { path: ["dir", "foo.js"] } });
-    expect(r.fullPath).toBe("/browse/dir/foo.js");
+    const r = router.resolve(browseLocation("hebe", "/dir/foo.js"));
+    expect(r.fullPath).toBe("/browse/hebe/dir/foo.js");
     expect(propsFor(r.href).props.path).toBe("/dir/foo.js");
   });
 
@@ -59,10 +67,19 @@ describe("browse route", () => {
     "round trips special segment %j",
     (name) => {
       const path = `/top/${name}/leaf`;
-      const r = router.resolve({ name: "browse", params: { path: pathToSegments(path) } });
+      const r = router.resolve(browseLocation("hebe", path));
       expect(r.href).not.toMatch(/%2F/i);
       expect(r.href).not.toContain("%252F");
-      expect(propsFor(r.href).props.path).toBe(path);
+      expect(propsFor(r.href).props).toEqual({ ns: "hebe", path });
+    },
+  );
+
+  it.each(["a b", "x#y", "q?r", "100%", "Größe"])(
+    "round trips special first directory %j",
+    (name) => {
+      const path = `/${name}`;
+      const r = router.resolve(browseLocation("hebe", path));
+      expect(propsFor(r.href).props).toEqual({ ns: "hebe", path });
     },
   );
 });
@@ -78,6 +95,7 @@ describe("isOidcCallbackRoute", () => {
   it.each([
     "/browse/x/oidc-callback",
     "/browse/oidc-callback-error",
+    "/browse/hebe/oidc-callback",
     "/browse/data/oidc-callback",
     "/browse",
     "/",

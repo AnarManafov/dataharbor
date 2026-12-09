@@ -45,6 +45,8 @@ xrd:
   host: "${DATAHARBOR_XRD_HOST}"
   port: ${DATAHARBOR_XRD_PORT}
   initial_dir: "/"
+  # Name of this XRootD endpoint in browse URLs (/browse/<namespace>/...). Lowercase letters, digits, '-'.
+  namespace: "hebe"
   enable_ztn: true
   client_cert: ""
   client_key: ""

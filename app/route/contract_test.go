@@ -44,6 +44,7 @@ func contractRouter(t *testing.T, authEnabled bool, upload config.UploadConfig) 
 			Host:       "localhost",
 			Port:       1094,
 			InitialDir: "/tmp",
+			Namespace:  "hebe",
 			Upload:     upload,
 		},
 		Auth: config.AuthConfig{
@@ -130,6 +131,7 @@ func TestContract_AuthDisabled(t *testing.T) {
 			cookie: "dataharbor-session=not-a-valid-session", status: 401},
 
 		{name: "initialDir", method: "GET", path: "/api/v1/xrd/initialDir", status: 200},
+		{name: "namespaces", method: "GET", path: "/api/v1/xrd/namespaces", status: 200},
 		{name: "hostname", method: "GET", path: "/api/v1/xrd/hostname", status: 200},
 
 		{name: "ls without dir", method: "GET", path: "/api/v1/xrd/ls", status: 400},
@@ -237,7 +239,7 @@ func TestContract_ProtectedRoutesRequireSession(t *testing.T) {
 			})
 		}
 	}
-	assert.Equal(t, 15, protected, "number of protected operations changed; update this test and the specification together")
+	assert.Equal(t, 16, protected, "number of protected operations changed; update this test and the specification together")
 
 	for _, c := range []contractCase{
 		{name: "health stays public", method: "GET", path: "/health", status: 200},

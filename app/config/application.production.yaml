@@ -47,6 +47,8 @@ xrd:
   host: "xrootd-server.yourdomain.com"  # Replace with your production XRootD server
   port: 1094
   initial_dir: "/data"
+  # Name of this XRootD endpoint in browse URLs (/browse/<namespace>/...). Lowercase letters, digits, '-'.
+  namespace: "hebe"
   user: "service-account"
   usergroup: "data-access"
   enable_ztn: true  # ZTN protocol: TLS + OAuth token authentication (true for production)

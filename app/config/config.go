@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -126,6 +127,7 @@ type XRDConfig struct {
 	Host          string         `mapstructure:"host" yaml:"host"`
 	Port          uint           `mapstructure:"port" yaml:"port"`
 	InitialDir    string         `mapstructure:"initial_dir" yaml:"initial_dir"`
+	Namespace     string         `mapstructure:"namespace" yaml:"namespace"` // Name of this endpoint in browse URLs (/browse/<namespace>/...)
 	User          string         `mapstructure:"user" yaml:"user"`
 	UserGroup     string         `mapstructure:"usergroup" yaml:"usergroup"`
 	EnableZTN     bool           `mapstructure:"enable_ztn" yaml:"enable_ztn"`           // Enable ZTN protocol (TLS + OAuth token authentication)
@@ -307,6 +309,25 @@ func (o OIDCConfig) ScopeString() string {
 	return strings.Join(ordered, " ")
 }
 
+var namespacePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// DefaultNamespace is the XRootD namespace name used when none is configured.
+const DefaultNamespace = "hebe"
+
+// ValidateNamespace checks that name is usable as a browse URL path segment.
+func ValidateNamespace(name string) error {
+	if name == "" {
+		return fmt.Errorf("xrd.namespace must not be empty")
+	}
+	if len(name) > 63 {
+		return fmt.Errorf("xrd.namespace must be at most 63 characters")
+	}
+	if !namespacePattern.MatchString(name) {
+		return fmt.Errorf("xrd.namespace %q is invalid: use lowercase letters, digits and '-', starting with a letter or digit", name)
+	}
+	return nil
+}
+
 // ValidateConfig validates critical configuration fields
 func ValidateConfig(cfg *Config) error {
 	// Validate server configuration
@@ -317,6 +338,9 @@ func ValidateConfig(cfg *Config) error {
 	// Validate XRD configuration
 	if cfg.XRD.Host == "" {
 		return fmt.Errorf("xrd.host is required")
+	}
+	if err := ValidateNamespace(cfg.XRD.Namespace); err != nil {
+		return err
 	}
 	if cfg.XRD.Port == 0 {
 		return fmt.Errorf("xrd.port must be greater than 0")
@@ -497,6 +521,7 @@ func GetConfig() *Config {
 					Host:       "localhost",
 					Port:       1094,
 					InitialDir: "/tmp",
+					Namespace:  DefaultNamespace,
 					EnableZTN:  false,
 					Download: DownloadConfig{
 						BufferSize:    2 * 1024 * 1024, // 2MB
@@ -580,6 +605,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("xrd.host", "localhost")
 	v.SetDefault("xrd.port", 1094)
 	v.SetDefault("xrd.initial_dir", "/tmp")
+	v.SetDefault("xrd.namespace", DefaultNamespace)
 	v.SetDefault("xrd.enable_ztn", false)
 	v.SetDefault("xrd.skip_tls_verify", false)               // Must be explicitly enabled; insecure, for development only
 	v.SetDefault("xrd.download.buffer_size", 2*1024*1024)    // 2MB - optimal for multi-GB files over WAN
@@ -659,6 +685,7 @@ func createDefaultConfig(configFile string) error {
 			Host:       "localhost",
 			Port:       1094,
 			InitialDir: "/tmp",
+			Namespace:  DefaultNamespace,
 			User:       "",
 			UserGroup:  "",
 			EnableZTN:  false,

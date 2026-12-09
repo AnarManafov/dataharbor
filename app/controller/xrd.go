@@ -466,6 +466,19 @@ func GetFileInfo(c *gin.Context) {
 	})
 }
 
+// Namespace describes one browsable XRootD namespace in /browse/<name>/... URLs.
+type Namespace struct {
+	Name       string `json:"name"`
+	InitialDir string `json:"initialDir"`
+}
+
+// FetchNamespaces returns the browsable namespaces. Currently exactly one:
+// the configured XRootD endpoint.
+func FetchNamespaces(c *gin.Context) {
+	cfg := config.GetConfig()
+	response.Success(c, []Namespace{{Name: cfg.XRD.Namespace, InitialDir: cfg.XRD.InitialDir}})
+}
+
 // FetchInitialDir returns the configured initial directory
 func FetchInitialDir(c *gin.Context) {
 	cfg := config.GetConfig()

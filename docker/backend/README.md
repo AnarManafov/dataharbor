@@ -34,6 +34,7 @@ Multi-stage build keeps image size minimal (~50MB).
 - `DATAHARBOR_XRD_HOST` - XRootD server hostname
 - `DATAHARBOR_XRD_PORT` - XRootD port (default: `1094`)
 - `DATAHARBOR_XRD_INITIAL_DIR` - Root directory
+- `DATAHARBOR_XRD_NAMESPACE` - Name of this endpoint in browse URLs (default: `hebe`)
 - `DATAHARBOR_XRD_ENABLE_ZTN` - Enable ZTN protocol
 
 **Authentication**:

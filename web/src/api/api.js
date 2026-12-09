@@ -60,11 +60,12 @@ function handleApiError(error) {
 // XRootD file operations API
 
 /**
- * Get server-configured starting directory to anchor user navigation
- * Ensures users begin browsing from an accessible and relevant location
+ * Get the storage namespaces the browse URLs can name, each with the
+ * server-configured directory to start browsing from:
+ * [{ name: 'hebe', initialDir: '/' }]. The first entry is the default.
  */
-export function getInitialDirPath() {
-  return apiClient.get('/v1/xrd/initialDir')
+export function getNamespaces() {
+  return apiClient.get('/v1/xrd/namespaces')
     .catch(handleApiError);
 }
 
