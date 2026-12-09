@@ -1,27 +1,21 @@
 # Release Notes
 
-## v1.3.0 (2026-12-06)
+## v1.4.0 (2026-12-09)
 
 Changelog:
 ### Added
-- add OpenAPI 3.1 specification and contract probe (api) [GH-85] (0787226)
-- drain in-flight requests on SIGINT and SIGTERM (server) [GH-84] (5dbdf9d)
+- use real path segments in browse URLs and add Vitest (web) [GH-132] (5ae03c7)
+- add a storage namespace to browse URLs (browse) [GH-132] (65bcf61)
 
 ### Fixed
-- remove data race between startup OIDC check and config re-init (9eab096)
-- make InitCmd tests safe to repeat with go test -count=N (config) (7e0672d)
-- redact credentials in request logging (logging) [GH-82] (3aab45b)
-- stop debug middleware buffering request and response bodies (logging) [GH-83] (a9bc494)
-
-### Documentation
-- add CLI design documents and plan (cli) [GH-125] (56198c3)
+- keep the current directory when a listing fails (web) [GH-132] (f65b57d)
+- list a directory once when opening it (web) [GH-132] (f80744e)
+- ignore route updates until the initial directory is known (web) [GH-132] (fa08a3e)
+- serve the logo from the hashed build output (web) [GH-132] (3f06036)
 
 ### Maintenance
-- upgrade toolchains, XRootD 6.2.1 and all dependencies (deps) (585b0a7)
-- Updated coverage badge. (1db91be)
-- Updated coverage badge. (d19a79f)
-- Updated coverage badge. (f9250f0)
-- Updated coverage badge. (6408b96)
-- Updated coverage badge. (6a74e1b)
-- upgrade XRootD 6.2.2, Alpine 3.25 and all dependencies (deps) (8f9a931)
+- Updated coverage badge. (ee0cb2e)
+
+### Tests
+- cover directory loading in the browse view (web) [GH-132] (968421f)
 
