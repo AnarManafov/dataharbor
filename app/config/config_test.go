@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -26,8 +27,9 @@ func TestValidateConfig(t *testing.T) {
 					Address: ":8080",
 				},
 				XRD: XRDConfig{
-					Host: "localhost",
-					Port: 1094,
+					Host:      "localhost",
+					Port:      1094,
+					Namespace: "hebe",
 				},
 				Logging: LoggingConfig{
 					Level: "info",
@@ -45,8 +47,9 @@ func TestValidateConfig(t *testing.T) {
 					Address: "",
 				},
 				XRD: XRDConfig{
-					Host: "localhost",
-					Port: 1094,
+					Host:      "localhost",
+					Port:      1094,
+					Namespace: "hebe",
 				},
 				Logging: LoggingConfig{
 					Level: "info",
@@ -62,8 +65,9 @@ func TestValidateConfig(t *testing.T) {
 					Address: ":8080",
 				},
 				XRD: XRDConfig{
-					Host: "",
-					Port: 1094,
+					Host:      "",
+					Port:      1094,
+					Namespace: "hebe",
 				},
 				Logging: LoggingConfig{
 					Level: "info",
@@ -79,8 +83,9 @@ func TestValidateConfig(t *testing.T) {
 					Address: ":8080",
 				},
 				XRD: XRDConfig{
-					Host: "localhost",
-					Port: 0,
+					Host:      "localhost",
+					Port:      0,
+					Namespace: "hebe",
 				},
 				Logging: LoggingConfig{
 					Level: "info",
@@ -96,8 +101,9 @@ func TestValidateConfig(t *testing.T) {
 					Address: ":8080",
 				},
 				XRD: XRDConfig{
-					Host: "localhost",
-					Port: 1094,
+					Host:      "localhost",
+					Port:      1094,
+					Namespace: "hebe",
 				},
 				Logging: LoggingConfig{
 					Level: "invalid",
@@ -113,8 +119,9 @@ func TestValidateConfig(t *testing.T) {
 					Address: ":8080",
 				},
 				XRD: XRDConfig{
-					Host: "localhost",
-					Port: 1094,
+					Host:      "localhost",
+					Port:      1094,
+					Namespace: "hebe",
 				},
 				Logging: LoggingConfig{
 					Level: "debug",
@@ -132,8 +139,9 @@ func TestValidateConfig(t *testing.T) {
 					Address: ":8080",
 				},
 				XRD: XRDConfig{
-					Host: "localhost",
-					Port: 1094,
+					Host:      "localhost",
+					Port:      1094,
+					Namespace: "hebe",
 				},
 				Logging: LoggingConfig{
 					Level: "info",
@@ -156,8 +164,9 @@ func TestValidateConfig(t *testing.T) {
 					Address: ":8080",
 				},
 				XRD: XRDConfig{
-					Host: "localhost",
-					Port: 1094,
+					Host:      "localhost",
+					Port:      1094,
+					Namespace: "hebe",
 				},
 				Logging: LoggingConfig{
 					Level: "info",
@@ -180,8 +189,9 @@ func TestValidateConfig(t *testing.T) {
 					Address: ":8080",
 				},
 				XRD: XRDConfig{
-					Host: "localhost",
-					Port: 1094,
+					Host:      "localhost",
+					Port:      1094,
+					Namespace: "hebe",
 				},
 				Logging: LoggingConfig{
 					Level: "info",
@@ -618,8 +628,9 @@ func TestConfig_AllLoggingLevels(t *testing.T) {
 					Address: ":8080",
 				},
 				XRD: XRDConfig{
-					Host: "localhost",
-					Port: 1094,
+					Host:      "localhost",
+					Port:      1094,
+					Namespace: "hebe",
 				},
 				Logging: LoggingConfig{
 					Level: level,
@@ -766,7 +777,7 @@ func TestValidateConfig_Upload(t *testing.T) {
 	base := func() *Config {
 		return &Config{
 			Server:  ServerConfig{Address: ":8080"},
-			XRD:     XRDConfig{Host: "localhost", Port: 1094},
+			XRD:     XRDConfig{Host: "localhost", Port: 1094, Namespace: "hebe"},
 			Logging: LoggingConfig{Level: "info"},
 			Auth:    AuthConfig{Enabled: false},
 		}
@@ -1003,4 +1014,45 @@ auth:
 		require.NoError(t, err)
 		assert.Equal(t, "openid profile email", cfg.Auth.OIDC.ScopeString())
 	})
+}
+
+func TestSetDefaults_Namespace(t *testing.T) {
+	v := viper.New()
+	setDefaults(v)
+	assert.Equal(t, "hebe", v.GetString("xrd.namespace"))
+}
+
+func TestValidateConfig_Namespace(t *testing.T) {
+	cases := []struct {
+		name    string
+		ns      string
+		wantErr bool
+	}{
+		{"default", "hebe", false},
+		{"digits and dash", "a1-b2", false},
+		{"leading digit", "1abc", false},
+		{"max length", strings.Repeat("a", 63), false},
+		{"empty", "", true},
+		{"uppercase", "Hebe", true},
+		{"slash", "a/b", true},
+		{"dot", "a.b", true},
+		{"leading dash", "-abc", true},
+		{"too long", strings.Repeat("a", 64), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{
+				Server:  ServerConfig{Address: ":8080"},
+				XRD:     XRDConfig{Host: "localhost", Port: 1094, Namespace: tc.ns},
+				Logging: LoggingConfig{Level: "info"},
+			}
+			err := ValidateConfig(cfg)
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "xrd.namespace")
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
 }

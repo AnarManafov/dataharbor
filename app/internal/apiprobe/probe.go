@@ -178,10 +178,24 @@ func (p *prober) readOnlyChecks() {
 	p.do(call{method: "GET", path: "/api/auth/user", expect: []int{401}, label: "without session cookie"})
 
 	if p.authEnabled {
+		p.do(call{method: "GET", path: xrdPrefix + "/namespaces", expect: []int{401}, label: "without session cookie"})
 		p.do(call{method: "GET", path: xrdPrefix + "/initialDir", expect: []int{401}, label: "without session cookie"})
 	} else {
+		p.skipLine("GET", xrdPrefix+"/namespaces", "unauthenticated check: auth is disabled on the server")
 		p.skipLine("GET", xrdPrefix+"/initialDir", "unauthenticated check: auth is disabled on the server")
 	}
+
+	// The browse view needs at least one namespace before it can show anything.
+	p.do(call{method: "GET", path: xrdPrefix + "/namespaces", cookie: true, expect: []int{200},
+		after: func(r *result) error {
+			var b struct {
+				Data []json.RawMessage `json:"data"`
+			}
+			if err := json.Unmarshal(r.body, &b); err != nil || len(b.Data) == 0 {
+				return fmt.Errorf("data lists no namespace")
+			}
+			return nil
+		}})
 
 	p.do(call{method: "GET", path: xrdPrefix + "/initialDir", cookie: true, expect: []int{200},
 		after: func(r *result) error {

@@ -52,6 +52,8 @@ xrd:
   host: "localhost"
   port: 1094
   initial_dir: "/tmp"
+  # Name of this XRootD endpoint in browse URLs (/browse/<namespace>/...). Lowercase letters, digits, '-'.
+  namespace: "hebe"
   user: ""
   usergroup: ""
   enable_ztn: false  # ZTN protocol: TLS + OAuth token authentication (false for local dev)

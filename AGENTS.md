@@ -133,6 +133,7 @@ GET  /api/auth/user        Current user info
 ```
 GET  /xrd/ls               List directory
 GET  /xrd/initialDir       Initial directory path
+GET  /xrd/namespaces       Browsable namespaces ([{name, initialDir}])
 GET  /xrd/download         Stream file download
 GET  /xrd/hostname         XRD server hostname
 GET  /xrd/vstat            Virtual FS stats

@@ -58,6 +58,28 @@ paths:
                 properties:
                   sub: {type: string}
         '401': {$ref: '#/components/responses/Error'}
+  /api/v1/xrd/namespaces:
+    get:
+      operationId: namespaces
+      responses:
+        '200':
+          description: namespaces
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, data]
+                properties:
+                  code: {const: 200}
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, initialDir]
+                      properties:
+                        name: {type: string}
+                        initialDir: {type: string}
+        '401': {$ref: '#/components/responses/Error'}
   /api/v1/xrd/initialDir:
     get:
       operationId: initialDir

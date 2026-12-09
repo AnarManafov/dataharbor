@@ -33,9 +33,10 @@ const specPath = "testdata/spec.yaml"
 
 // fakeBackend imitates the DataHarbor API closely enough for the probe.
 type fakeBackend struct {
-	t           *testing.T
-	authEnabled bool
-	noFiles     bool
+	t            *testing.T
+	authEnabled  bool
+	noFiles      bool
+	noNamespaces bool // GET /namespaces answers an empty list
 	// badNames adds files smaller than small.txt whose names the server
 	// would reject for download.
 	badNames bool
@@ -171,6 +172,12 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (f *fakeBackend) serveXRD(w http.ResponseWriter, r *http.Request, p string) {
 	switch {
+	case r.Method == "GET" && p == "/namespaces":
+		if f.noNamespaces {
+			ok(w, []any{})
+			return
+		}
+		ok(w, []any{map[string]any{"name": "hebe", "initialDir": "/data"}})
 	case r.Method == "GET" && p == "/initialDir":
 		ok(w, "/data")
 	case r.Method == "GET" && p == "/hostname":
@@ -356,6 +363,8 @@ func TestProbe_AllPass_TLS(t *testing.T) {
 		"PASS  GET /api/auth/login  200  without session cookie",
 		"PASS  GET /api/auth/user  200",
 		"PASS  GET /api/auth/user  401  without session cookie",
+		"PASS  GET /api/v1/xrd/namespaces  401  without session cookie",
+		"PASS  GET /api/v1/xrd/namespaces  200",
 		"PASS  GET /api/v1/xrd/initialDir  401  without session cookie",
 		"PASS  GET /api/v1/xrd/initialDir  200",
 		"PASS  GET /api/v1/xrd/hostname  200",
@@ -376,7 +385,7 @@ func TestProbe_AllPass_TLS(t *testing.T) {
 	} {
 		assert.True(t, hasLine(lines, want), "missing line %q in:\n%s", want, r.stdout)
 	}
-	assert.Equal(t, "SUMMARY  pass=16 fail=0 skip=6", lines[len(lines)-1])
+	assert.Equal(t, "SUMMARY  pass=18 fail=0 skip=6", lines[len(lines)-1])
 
 	// The smallest file was chosen and the server saw the cookie only as a
 	// request cookie with the right value.
@@ -403,12 +412,12 @@ func TestProbe_AllPass_PlainHTTP_EverySpecOperationAccountedFor(t *testing.T) {
 	spec, err := apicontract.Load(specPath)
 	require.NoError(t, err)
 	ops := spec.Operations()
-	require.Len(t, ops, 20)
+	require.Len(t, ops, 21)
 	for _, op := range ops {
 		needle := " " + op.Method + " " + op.Path + "  "
 		assert.True(t, strings.Contains(r.stdout, needle), "operation %s not accounted for", needle)
 	}
-	assert.Len(t, lines, 16+6+1) // PASS lines, SKIP lines, summary
+	assert.Len(t, lines, 18+6+1) // PASS lines, SKIP lines, summary
 }
 
 func TestProbe_HealthAnsweredByGatewayIsSkipped(t *testing.T) {
@@ -423,7 +432,7 @@ func TestProbe_HealthAnsweredByGatewayIsSkipped(t *testing.T) {
 	assertNoCookie(t, r)
 	assert.True(t, hasLine(lines, "SKIP  GET /health  -  answered by a gateway"), r.stdout)
 	assert.True(t, hasLine(lines, "PASS  GET /api/health  200"), r.stdout)
-	assert.Equal(t, "SUMMARY  pass=15 fail=0 skip=7", lines[len(lines)-1])
+	assert.Equal(t, "SUMMARY  pass=17 fail=0 skip=7", lines[len(lines)-1])
 }
 
 // A JSON answer of the wrong shape is a contract violation, not a gateway.
@@ -564,7 +573,20 @@ func TestProbe_AuthDisabled(t *testing.T) {
 	r := runProbe(t, srv.URL, nil, "-spec", specPath)
 	require.Equal(t, ExitOK, r.code, r.stdout)
 	assert.Contains(t, r.stdout, "PASS  GET /api/auth/user  401  auth disabled on server")
+	assert.Contains(t, r.stdout, "SKIP  GET /api/v1/xrd/namespaces  -  unauthenticated check: auth is disabled")
 	assert.Contains(t, r.stdout, "SKIP  GET /api/v1/xrd/initialDir  -  unauthenticated check: auth is disabled")
+}
+
+// An empty list matches the spec but leaves the browse view nothing to show.
+func TestProbe_NoNamespaceFails(t *testing.T) {
+	fb := newFakeBackend(t)
+	fb.noNamespaces = true
+	srv := httptest.NewServer(fb)
+	defer srv.Close()
+
+	r := runProbe(t, srv.URL, nil, "-spec", specPath)
+	assert.Equal(t, ExitMismatch, r.code)
+	assert.Contains(t, r.stdout, "FAIL  GET /api/v1/xrd/namespaces  200  data lists no namespace")
 }
 
 func TestProbe_NoFileToDownload(t *testing.T) {
@@ -660,7 +682,7 @@ func TestProbe_DownloadBusyIsRetried(t *testing.T) {
 	assert.Len(t, fb.requested("GET /api/v1/xrd/download"), 3)
 	assert.Len(t, fb.requested("POST /api/v1/xrd/download/batch"), 1)
 	lines := assertFormat(t, r.stdout)
-	assert.Equal(t, "SUMMARY  pass=16 fail=0 skip=6", lines[len(lines)-1])
+	assert.Equal(t, "SUMMARY  pass=18 fail=0 skip=6", lines[len(lines)-1])
 }
 
 // A 429 that persists is the documented concurrency limit, not a contract
@@ -679,7 +701,7 @@ func TestProbe_DownloadBusyPersistsIsSkipped(t *testing.T) {
 	assert.True(t, hasLine(lines, "SKIP  POST /api/v1/xrd/download/batch  -  archive of the same file, first bytes only: server still answers 429"), r.stdout)
 	assert.Len(t, fb.requested("GET /api/v1/xrd/download"), 1+busyRetries)
 	assert.Len(t, fb.requested("POST /api/v1/xrd/download/batch"), 1+busyRetries)
-	assert.Equal(t, "SUMMARY  pass=14 fail=0 skip=8", lines[len(lines)-1])
+	assert.Equal(t, "SUMMARY  pass=16 fail=0 skip=8", lines[len(lines)-1])
 }
 
 // A 429 that does not match the spec is still a contract FAIL, not a SKIP.

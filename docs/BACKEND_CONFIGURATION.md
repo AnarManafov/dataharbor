@@ -261,6 +261,7 @@ the header of `scripts/probe-graceful-shutdown.sh` for the environment variables
 | `xrd.host`          | string | `"localhost"` | **Required** XRootD server hostname       |
 | `xrd.port`          | uint   | `1094`        | **Required** XRootD server port           |
 | `xrd.initial_dir`   | string | `"/tmp"`      | Default directory for file operations     |
+| `xrd.namespace`     | string | `"hebe"`      | Name in browse URLs (`/browse/<namespace>/...`); `[a-z0-9-]`, max 63 chars; env `DATAHARBOR_XRD_NAMESPACE` |
 | `xrd.user`          | string | `""`          | XRootD username for authentication        |
 | `xrd.usergroup`     | string | `""`          | XRootD user group                         |
 | `xrd.user_required` | bool   | `false`       | Require user authentication for XRootD    |
@@ -421,6 +422,7 @@ xrd:
   host: "localhost"
   port: 1094
   initial_dir: "/tmp"
+  namespace: "hebe"
   user_required: false
 
 auth:
@@ -467,6 +469,7 @@ xrd:
   host: "xrootd-server.yourdomain.com"
   port: 1094
   initial_dir: "/data"
+  namespace: "hebe"
   user_required: true
   tls: true
   client_cert: "/etc/ssl/dataharbor/client.crt"

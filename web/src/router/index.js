@@ -7,7 +7,8 @@ import LoginView from '../views/LoginView.vue'
 import OidcCallbackComponent from '../components/partials/OidcCallbackComponent.vue'
 import OidcCallbackError from '../components/partials/OidcCallbackError.vue'
 import { useAuth } from '../composables/useAuth'
-import { segmentsToPath } from '../utils/browsePath'
+import { parseBrowseParams } from '../utils/browsePath'
+import { installNavigationCounter } from '../utils/navigationCounter'
 
 // Routes configuration with metadata for access control
 export const routes = [
@@ -19,16 +20,18 @@ export const routes = [
         meta: { isPublic: true }
     },
     {
-        path: '/browse/:path(.*)*',
+        // /browse/<namespace>/<path...>, e.g. /browse/hebe/ceres/cool/slivova.
+        // The namespace is optional so that a bare /browse (and /browse/<ns>)
+        // stay on this one route; the view redirects them to the default
+        // namespace's initial directory.
+        path: '/browse/:ns?/:path(.*)*',
         name: 'browse',
         component: BrowseXrdView,
         // Protected routes will redirect to login when user isn't authenticated
         meta: { requiresAuth: true },
-        // The directory is carried as real path segments (/browse/ceres/cool/slivova).
-        // Vue Router decodes each segment; join them back into an absolute path.
-        props: (route) => ({
-            path: segmentsToPath(route.params.path)
-        })
+        // The directory is carried as real path segments. Vue Router decodes
+        // each segment; join them back into an absolute path.
+        props: (route) => parseBrowseParams(route.params)
     },
     {
         path: '/about',
@@ -87,6 +90,10 @@ const router = createRouter({
     history: createWebHistory(import.meta.env.BASE_URL),
     routes
 })
+
+// Before the auth guard: the browse view drops a listing once a newer
+// navigation has started, also while that one still waits for checkAuth().
+installNavigationCounter(router)
 
 // Global navigation guard to enforce authentication requirements
 router.beforeEach(async (to, from, next) => {

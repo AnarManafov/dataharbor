@@ -1474,3 +1474,28 @@ func TestBindBatchDownloadRequest(t *testing.T) {
 		assert.Equal(t, []string{"a.txt"}, req.Files)
 	})
 }
+
+func TestFetchNamespaces(t *testing.T) {
+	setupTestXRDConfig()
+	cfg := config.GetConfig()
+	cfg.XRD.Namespace = "hebe"
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/api/v1/xrd/namespaces", nil)
+
+	FetchNamespaces(c)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	var response map[string]any
+	assert.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	assert.Equal(t, float64(http.StatusOK), response["code"])
+	assert.Equal(t, "success", response["message"])
+
+	data, ok := response["data"].([]any)
+	assert.True(t, ok, "data must be an array")
+	assert.Len(t, data, 1)
+	entry := data[0].(map[string]any)
+	assert.Equal(t, map[string]any{"name": "hebe", "initialDir": "/test/initial/dir"}, entry)
+}
