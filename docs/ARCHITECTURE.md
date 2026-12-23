@@ -366,7 +366,8 @@ graph TB
 3. **Path Validation**: File path validated for security (no directory traversal)
 4. **Concurrency Check**: Ensures only one download per user session
 5. **Direct Streaming**: File streamed from XROOTD to client using `xrdfs cat`
-6. **Cleanup**: Download slot released upon completion or error
+6. **Cleanup**: Download slot released upon completion, error or client disconnect, before the
+   XROOTD connection is closed; closing it is bounded by a timeout
 
 **Benefits:**
 

@@ -497,6 +497,97 @@ func TestDrainConn_CloseGivesUpAtDeadlineAndCountsOnce(t *testing.T) {
 	assert.ErrorIs(t, err, syscall.ECONNRESET)
 }
 
+// A reset leaves the kernel's count of queued bytes where it was, for ever. Close
+// must notice that the connection is dead instead of waiting for the queue: the
+// server calls it from inside the Write of an aborted download, whose handler
+// was held up for the full maxCloseWait (GH-134).
+func TestDrainConn_CloseReturnsAtOnceAfterReset(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the send queue can only be inspected on Linux")
+	}
+	resets := map[string]func(*testing.T, *net.TCPConn){
+		"reset": func(t *testing.T, c *net.TCPConn) {
+			require.NoError(t, c.SetLinger(0))
+			require.NoError(t, c.Close())
+		},
+		// Closing with unread data makes the kernel send a reset as well.
+		"close with unread data": func(t *testing.T, c *net.TCPConn) {
+			require.NoError(t, c.Close())
+		},
+	}
+	for name, reset := range resets {
+		for _, when := range []string{"before Close", "during Close"} {
+			t.Run(name+" "+when, func(t *testing.T) {
+				dl, server, client := queuedPair(t, 256<<10)
+				closed := make(chan struct{})
+				closeServer := func() {
+					_ = server.Close()
+					close(closed)
+				}
+				if when == "during Close" {
+					go closeServer()
+					require.Eventually(t, func() bool { return dl.closing.Load() == 1 }, 5*time.Second, time.Millisecond)
+					reset(t, client.(*net.TCPConn))
+				} else {
+					reset(t, client.(*net.TCPConn))
+					go closeServer()
+				}
+				waitFor(t, "Close to return on a dead connection", closed)
+				assert.Zero(t, dl.unsent.Load(), "a client that left is not a response cut by the shutdown")
+			})
+		}
+	}
+}
+
+// The same through net/http: a streaming handler must see its Write fail as soon
+// as the client has reset the connection.
+func TestServe_AbortedDownloadReturnsFromWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	returned := make(chan struct{})
+	addr, _ := startTestServer(t, ctx, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		defer close(returned)
+		chunk := make([]byte, 1<<20)
+		for {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	}), 5*time.Second)
+
+	conn := openUnreadResponse(t, addr).(*net.TCPConn)
+	time.Sleep(100 * time.Millisecond) // let the handler fill the socket buffers
+	require.NoError(t, conn.SetLinger(0))
+	require.NoError(t, conn.Close())
+	waitFor(t, "the handler to return", returned)
+}
+
+// A client that has only finished sending can still be reading: its response
+// must be delivered in full.
+func TestDrainConn_CloseWaitsForHalfClosedClient(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the send queue can only be inspected on Linux")
+	}
+	const size = 256 << 10
+	_, server, client := queuedPair(t, size)
+	require.NoError(t, client.(*net.TCPConn).CloseWrite())
+
+	closed := make(chan struct{})
+	go func() {
+		_ = server.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close returned with data still queued")
+	case <-time.After(200 * time.Millisecond):
+	}
+	got, err := io.Copy(io.Discard, client)
+	require.NoError(t, err)
+	assert.EqualValues(t, size, got)
+	waitFor(t, "Close to return once the queue is empty", closed)
+}
+
 // selfSignedCert writes a throwaway certificate and key for 127.0.0.1.
 func selfSignedCert(t *testing.T) (certFile, keyFile string) {
 	t.Helper()

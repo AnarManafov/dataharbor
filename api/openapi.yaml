@@ -814,8 +814,9 @@ paths:
           description: |
             The per-user concurrent download limit was reached. The limit is
             `xrd.download.max_concurrent_per_user` (default 2; ≤ 0 disables it) and is shared with
-            batch downloads. Error text is "Too many concurrent downloads. Please wait for a current
-            download to complete." There is no `Retry-After` header. Users are keyed by the JWT
+            batch downloads. A slot is freed when its download ends, including when the client
+            disconnects before the end. Error text is "Too many concurrent downloads. Please wait for a
+            current download to complete." There is no `Retry-After` header. Users are keyed by the JWT
             `sub` claim, then by a token hash, then by the literal "anonymous", so when auth is
             disabled every caller shares one bucket.
           content:

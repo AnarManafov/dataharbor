@@ -41,7 +41,18 @@ const (
 var (
 	downloadSlotsOnce sync.Once
 	downloadSlots     *common.SlotManager
+
+	// downloadFileSystem opens the storage connection of one download; the
+	// returned cleanup closes it. Variable so tests can use another server and
+	// observe the cleanup.
+	downloadFileSystem = func(ctx context.Context, token string) (xrdfs.FileSystem, func(), error) {
+		return common.GetXRDClient().GetFileSystem(ctx, token)
+	}
 )
+
+// downloadFileCloseTimeout bounds closing the XRootD file after a download. The
+// download slot is held for that long at most once streaming is over.
+const downloadFileCloseTimeout = 5 * time.Second
 
 // getDownloadSlots returns the lazily-initialized per-user concurrency limiter
 // for downloads. The per-user cap comes from xrd.download.max_concurrent_per_user.
@@ -75,8 +86,7 @@ func DownloadFile(c *gin.Context) {
 	}
 
 	// Enforce the per-user concurrency limit. The release handle is idempotent
-	// and deferred, so the slot is freed on every return path (including after
-	// streaming completes or fails).
+	// and deferred, so the slot is freed on every return path.
 	slotRelease, slotErr := getDownloadSlots().Acquire(getUserKey(c))
 	if slotErr != nil {
 		response.Error(c, http.StatusTooManyRequests,
@@ -85,12 +95,9 @@ func DownloadFile(c *gin.Context) {
 	}
 	defer slotRelease()
 
-	// Use simple client
-	simpleClient := common.GetXRDClient()
-
 	// Get filesystem interface using simple client
 	ctx := context.Background()
-	fs, cleanup, err := simpleClient.GetFileSystem(ctx, userToken)
+	fs, cleanup, err := downloadFileSystem(ctx, userToken)
 	if err != nil {
 		common.GetLogger().Errorw("Failed to get filesystem client", "error", err)
 
@@ -104,6 +111,9 @@ func DownloadFile(c *gin.Context) {
 		return
 	}
 	defer cleanup()
+	// Deferred again, after cleanup, so that it runs before it: the slot must not
+	// wait for the storage connection to close.
+	defer slotRelease()
 
 	// Get file metadata first
 	fileInfo, err := fs.Stat(ctx, filePath)
@@ -147,9 +157,6 @@ func DownloadFile(c *gin.Context) {
 
 	// Start streaming file using native client
 	streamErr := streamFileSimple(c, fs, filePath, userToken, downloadStartTime, fileInfo.Size(), downloadID)
-	// The concurrency slot is released by the deferred slotRelease() above,
-	// regardless of success or failure.
-
 	if streamErr != nil {
 		common.GetLogger().Errorw("Failed to stream file", "downloadID", downloadID, "error", streamErr, "path", filePath)
 		// Cannot send error response here as headers are already sent
@@ -195,7 +202,7 @@ func streamFileSimple(c *gin.Context, fs xrdfs.FileSystem, filePath string, _ st
 	common.GetLogger().Infow("File opened successfully", "downloadID", downloadID, "path", filePath)
 
 	defer func() {
-		if closeErr := file.Close(ctx); closeErr != nil {
+		if closeErr := common.CloseFile(ctx, file, downloadFileCloseTimeout); closeErr != nil {
 			common.GetLogger().Errorw("Failed to close file", "error", closeErr, "path", filePath)
 		}
 	}()
@@ -1051,8 +1058,7 @@ func DownloadMultipleFiles(c *gin.Context) {
 
 	// Get single XRD filesystem connection for all files
 	ctx := context.Background()
-	simpleClient := common.GetXRDClient()
-	fs, cleanup, err := simpleClient.GetFileSystem(ctx, userToken)
+	fs, cleanup, err := downloadFileSystem(ctx, userToken)
 	if err != nil {
 		common.GetLogger().Errorw("Batch download: failed to get filesystem", "error", err)
 		if common.IsAuthError(err) {
@@ -1063,6 +1069,7 @@ func DownloadMultipleFiles(c *gin.Context) {
 		return
 	}
 	defer cleanup()
+	defer slotRelease() // runs before cleanup, see DownloadFile
 
 	// Stat all files upfront — fail fast if any file is missing or is a directory
 	type fileInfo struct {
@@ -1297,7 +1304,12 @@ func streamFileToTar(c *gin.Context, fs xrdfs.FileSystem, tw *tar.Writer, filePa
 			return 0, fmt.Errorf("failed to open file %s: %w", fileName, err)
 		}
 	}
-	defer func() { _ = file.Close(ctx) }()
+	defer func() {
+		if closeErr := common.CloseFile(ctx, file, downloadFileCloseTimeout); closeErr != nil {
+			common.GetLogger().Warnw("Batch download: failed to close file",
+				"downloadID", downloadID, "error", closeErr, "path", filePath)
+		}
+	}()
 
 	// Stream file content in chunks
 	buffer := make([]byte, bufferSize)

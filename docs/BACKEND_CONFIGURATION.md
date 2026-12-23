@@ -222,6 +222,7 @@ in-flight requests, including downloads and upload chunks, for up to
 reached the client: on Linux the backend also waits until the data it has written to
 each connection has been acknowledged. Without that wait, the last megabytes of a
 download to a slow client would be lost when a container is removed with the process.
+A client that has reset its connection is not waited for.
 
 - **Drained in time.** The upload janitor is stopped, `Shutdown complete: all requests
   drained` is logged and the process exits with status 0.

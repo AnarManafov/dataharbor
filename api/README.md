@@ -57,6 +57,12 @@ Behind the nginx gateway of the docker deployments, `GET /health` is answered
 by nginx and not by the backend. The probe reports that as a SKIP; `GET
 /api/health` reaches the same handler and is checked.
 
+The probe reads only the first bytes of a download and then closes the
+connection. If the next download is still refused with 429 after a few seconds of
+retries, the check fails: the backend must free the slot of a download whose client
+has gone away. The probe reports a SKIP instead if its very first download is
+refused, because the slots are then held by other downloads of the same user.
+
 ### Exit codes
 
 `make api-probe` fails when the probe exits non-zero. The probe binary itself

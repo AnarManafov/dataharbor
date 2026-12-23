@@ -258,6 +258,13 @@ var (
 	teardownCloseTimeout = 15 * time.Second
 )
 
+const (
+	// publishTimeout bounds closing and renaming a verified upload into place.
+	publishTimeout = 5 * time.Minute
+	// restoreTimeout bounds moving the original file back after a failed publish.
+	restoreTimeout = 30 * time.Second
+)
+
 // getUploadSlots returns the lazily-initialized concurrency slot manager for
 // uploads. The per-user cap comes from config.
 func getUploadSlots() *common.SlotManager {
@@ -535,16 +542,11 @@ func CreateUploadSession(c *gin.Context) {
 	sweepCache := make(map[string][]xrdfs.EntryStat)
 
 	rollback := func(fileInfo *UploadFileRequest, reason error) {
-		for _, sess := range created {
-			if sess.handle != nil {
-				_ = sess.handle.Close(ctx)
-			}
-			uploadStore.delete(sess.ID)
-			if sess.TempPath != "" {
-				_ = xrdClient.RemoveFile(ctx, userToken, sess.TempPath)
-			}
-		}
 		batch.releaseNow() // whole batch discarded; free the shared slot
+		// Not with ctx: the client may be gone, and that may be why we are here.
+		for _, sess := range created {
+			terminateSession(sess, "failed", "session creation rolled back", true)
+		}
 		common.GetLogger().Warnf("CreateUploadSession rollback: removed %d partially-created sessions due to error on file %q: %v", len(created), fileInfo.RelPath, reason)
 	}
 
@@ -881,14 +883,19 @@ func CompleteUpload(c *gin.Context) {
 	}
 	sess.mu.Unlock()
 
-	ctx := c.Request.Context()
 	token := sess.UserToken
 	start := time.Now()
 
+	// From here on the upload is verified and only has to be published. That runs
+	// to its end even if the client goes away: a rename cancelled half-way may or
+	// may not have happened on the server, and on an overwrite that would leave
+	// the user's original under its backup name.
+	ctx, cancelPublish := common.CleanupContext(c.Request.Context(), publishTimeout)
+	defer cancelPublish()
+
 	// Close the handle to flush the temp file. Guarded by writeMu so we never
 	// close it out from under an in-flight chunk write. Bounded so a stalled
-	// XRootD server fails the request instead of hanging it indefinitely (the
-	// request context itself carries no deadline).
+	// XRootD server fails the request instead of hanging it.
 	sess.writeMu.Lock()
 	handle := sess.handle
 	sess.handle = nil // prevent double-close
@@ -902,7 +909,6 @@ func CompleteUpload(c *gin.Context) {
 	if closeErr != nil {
 		common.GetLogger().Errorw("failed to close upload handle", "uploadId", uploadID, "error", closeErr)
 		failSessionNoHandle(sess, "close failed: "+closeErr.Error())
-		_ = common.GetXRDClient().RemoveFile(ctx, token, sess.TempPath)
 		response.Error(c, http.StatusInternalServerError, "Failed to finalize upload: "+closeErr.Error())
 		return
 	}
@@ -919,7 +925,6 @@ func CompleteUpload(c *gin.Context) {
 		_, exists, statErr := xrdClient.StatPath(ctx, token, sess.DestPath)
 		if statErr != nil {
 			failSessionNoHandle(sess, "failed to stat existing destination: "+statErr.Error())
-			_ = xrdClient.RemoveFile(ctx, token, sess.TempPath)
 			response.Error(c, http.StatusInternalServerError,
 				"Failed to replace existing file: "+statErr.Error())
 			return
@@ -928,7 +933,6 @@ func CompleteUpload(c *gin.Context) {
 			backupPath = sess.DestPath + ".dh-bak." + strings.TrimPrefix(sess.ID, "up_")
 			if err := xrdClient.RenameFile(ctx, token, sess.DestPath, backupPath); err != nil {
 				failSessionNoHandle(sess, "failed to move existing destination aside: "+err.Error())
-				_ = xrdClient.RemoveFile(ctx, token, sess.TempPath)
 				response.Error(c, http.StatusInternalServerError,
 					"Failed to replace existing file: "+err.Error())
 				return
@@ -940,13 +944,16 @@ func CompleteUpload(c *gin.Context) {
 	if err := xrdClient.RenameFile(ctx, token, sess.TempPath, sess.DestPath); err != nil {
 		// Restore the original so the user never loses their file.
 		if backedUp {
-			if rerr := xrdClient.RenameFile(ctx, token, backupPath, sess.DestPath); rerr != nil {
+			// A fresh context: ctx may have expired, which may be why the publish failed.
+			restoreCtx, cancelRestore := common.CleanupContext(ctx, restoreTimeout)
+			rerr := xrdClient.RenameFile(restoreCtx, token, backupPath, sess.DestPath)
+			cancelRestore()
+			if rerr != nil {
 				common.GetLogger().Errorw("CRITICAL: failed to restore original after failed publish; original preserved at backup path",
 					"uploadId", sess.ID, "dest", sess.DestPath, "backup", backupPath, "error", rerr)
 			}
 		}
 		failSessionNoHandle(sess, "rename failed: "+err.Error())
-		_ = xrdClient.RemoveFile(ctx, token, sess.TempPath)
 		response.Error(c, http.StatusInternalServerError, "Failed to publish file: "+err.Error())
 		return
 	}
@@ -1094,7 +1101,8 @@ func failSession(sess *uploadSession, reason string) {
 }
 
 // failSessionNoHandle is used in the complete-path where we've already closed
-// the handle ourselves. It does not attempt another close.
+// the handle ourselves. It does not attempt another close, but removes the temp
+// file like the others.
 func failSessionNoHandle(sess *uploadSession, reason string) {
 	terminateSession(sess, "failed", reason, false)
 }

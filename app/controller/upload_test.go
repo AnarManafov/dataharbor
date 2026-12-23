@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -553,6 +554,42 @@ func TestCompleteUpload_ShaMismatch(t *testing.T) {
 		CompleteUploadRequest{Sha256: strings.Repeat("a", 64)})
 	assert.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, strings.ToLower(w.Body.String()), "sha256 mismatch")
+}
+
+// ctxRecordingFile records the state of the context it is closed with.
+type ctxRecordingFile struct {
+	xrdfs.File
+	closed bool
+	ctxErr error
+}
+
+func (f *ctxRecordingFile) Close(ctx context.Context) error {
+	f.closed, f.ctxErr = true, ctx.Err()
+	return nil
+}
+
+// TestCompleteUpload_ClientGoneStillPublishes: once an upload is verified, a
+// client that goes away must not cancel its publication half-way. No storage
+// server is running here, so the rename fails; it must fail on the connection
+// and not on the cancelled request.
+func TestCompleteUpload_ClientGoneStillPublishes(t *testing.T) {
+	ensureUploadDefaults(t)
+	sess := primeSession(t, "anonymous", 0)
+	file := &ctxRecordingFile{}
+	sess.handle = common.NewUploadHandle(nil, file, sess.TempPath)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	body := fmt.Sprintf(`{"sha256":"%x"}`, sha256.Sum256(nil))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/xrd/upload/"+sess.ID+"/complete", strings.NewReader(body)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	newUploadTestRouter().ServeHTTP(w, req)
+
+	assert.True(t, file.closed)
+	assert.NoError(t, file.ctxErr, "the upload must not be closed with the cancelled request context")
+	assert.Contains(t, w.Body.String(), "Failed to publish file")
+	assert.NotContains(t, w.Body.String(), context.Canceled.Error())
 }
 
 // TestCompleteUpload_ChecksumRequired: a complete request without a sha256 is

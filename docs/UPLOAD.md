@@ -61,7 +61,9 @@ HTTP 409). The final `complete` request publishes the verified temp file
 For `overwrite`, the existing file is first moved aside to a backup path,
 the new file is renamed into place, and only then is the backup removed.
 If publishing fails midway the original is restored from the backup, so an
-interrupted overwrite never destroys the user's existing data.
+interrupted overwrite never destroys the user's existing data. Once the
+checksum has been verified, publishing runs to its end even if the client
+disconnects.
 
 A chunk interrupted by a client pause/cancel or a transient network error
 does **not** fail the session: the last committed offset is preserved and

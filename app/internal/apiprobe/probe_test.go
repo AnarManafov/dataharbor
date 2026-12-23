@@ -685,8 +685,8 @@ func TestProbe_DownloadBusyIsRetried(t *testing.T) {
 	assert.Equal(t, "SUMMARY  pass=18 fail=0 skip=6", lines[len(lines)-1])
 }
 
-// A 429 that persists is the documented concurrency limit, not a contract
-// violation: it ends in an explained SKIP after a bounded number of retries.
+// A 429 that persists from the first download on is caused by downloads outside
+// the probe: it ends in an explained SKIP after a bounded number of retries.
 func TestProbe_DownloadBusyPersistsIsSkipped(t *testing.T) {
 	shortBusyBackoff(t)
 	fb := newFakeBackend(t)
@@ -702,6 +702,29 @@ func TestProbe_DownloadBusyPersistsIsSkipped(t *testing.T) {
 	assert.Len(t, fb.requested("GET /api/v1/xrd/download"), 1+busyRetries)
 	assert.Len(t, fb.requested("POST /api/v1/xrd/download/batch"), 1+busyRetries)
 	assert.Equal(t, "SUMMARY  pass=16 fail=0 skip=8", lines[len(lines)-1])
+}
+
+// The probe closes its first download early. A server that never frees the slot
+// of such a download (GH-134) must be reported, not excused.
+func TestProbe_LeakedDownloadSlotFails(t *testing.T) {
+	shortBusyBackoff(t)
+	fb := newFakeBackend(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fb.ServeHTTP(w, r)
+		if r.URL.Path == "/api/v1/xrd/download" {
+			fb.mu.Lock()
+			fb.busy429 = 1000 // the only slot is gone for good
+			fb.mu.Unlock()
+		}
+	}))
+	defer srv.Close()
+
+	r := runProbe(t, srv.URL, nil, "-spec", specPath)
+	require.Equal(t, ExitMismatch, r.code, r.stdout)
+	assert.Contains(t, r.stdout, "PASS  GET /api/v1/xrd/download  200")
+	assert.Contains(t, r.stdout, "FAIL  POST /api/v1/xrd/download/batch  429")
+	assert.Contains(t, r.stdout, "leaks the slot")
+	assert.Len(t, fb.requested("POST /api/v1/xrd/download/batch"), 1+busyRetries)
 }
 
 // A 429 that does not match the spec is still a contract FAIL, not a SKIP.

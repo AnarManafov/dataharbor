@@ -120,7 +120,7 @@ func (xc *XRDClient) createClient(ctx context.Context, authToken string) (*xroot
 		xc.logger.Debugw("Creating XRootD client with plain protocol (no ZTN)", "address", xc.address)
 	}
 
-	client, err := xrootd.NewClient(ctx, xc.address, xc.username, opts...)
+	client, err := xc.dialClient(ctx, opts...)
 	if err != nil {
 		// Check if this is an authorization error
 		if isAuthorizationError(err) {
@@ -177,11 +177,7 @@ func (xc *XRDClient) ListDirectory(ctx context.Context, dirPath string, authToke
 	if err != nil {
 		return nil, fmt.Errorf("failed to create client: %w", err)
 	}
-	defer func() {
-		if closeErr := client.Close(); closeErr != nil {
-			xc.logger.Warnw("Error closing client", "error", closeErr)
-		}
-	}()
+	defer xc.closeClient(client)
 
 	// Get filesystem interface (client.FS never returns nil)
 	fs := client.FS()
@@ -242,7 +238,8 @@ func (xc *XRDClient) ListDirectory(ctx context.Context, dirPath string, authToke
 	return entries, nil
 }
 
-// GetFileSystem creates a fresh filesystem client for file operations
+// GetFileSystem creates a fresh filesystem client for file operations. The
+// returned cleanup closes the client; it is bounded and logs its own failures.
 func (xc *XRDClient) GetFileSystem(ctx context.Context, authToken string) (xrdfs.FileSystem, func(), error) {
 	client, err := xc.createClient(ctx, authToken)
 	if err != nil {
@@ -251,13 +248,7 @@ func (xc *XRDClient) GetFileSystem(ctx context.Context, authToken string) (xrdfs
 
 	fs := client.FS()
 
-	cleanup := func() {
-		if closeErr := client.Close(); closeErr != nil {
-			xc.logger.Warnw("Error closing client", "error", closeErr)
-		}
-	}
-
-	return fs, cleanup, nil
+	return fs, func() { xc.closeClient(client) }, nil
 }
 
 // Legacy methods for backward compatibility with existing controller code
@@ -290,11 +281,7 @@ func (xc *XRDClient) VirtualStat(ctx context.Context, path string, authToken str
 	if err != nil {
 		return xrdfs.VirtualFSStat{}, fmt.Errorf("failed to create client: %w", err)
 	}
-	defer func() {
-		if closeErr := client.Close(); closeErr != nil {
-			xc.logger.Warnw("Error closing client", "error", closeErr)
-		}
-	}()
+	defer xc.closeClient(client)
 
 	fs := client.FS()
 
