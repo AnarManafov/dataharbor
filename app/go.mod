@@ -66,4 +66,4 @@ require (
 )
 
 // Use GitHub fork with TLS/ZTN support - Fixed Protocol request structure (flags byte, expect field, dlen)
-replace go-hep.org/x/hep => github.com/AnarManafov/hep v0.0.0-20251025153136-5e20150073f5
+replace go-hep.org/x/hep => github.com/AnarManafov/hep v0.0.0-20261223112724-927f63a04ed6

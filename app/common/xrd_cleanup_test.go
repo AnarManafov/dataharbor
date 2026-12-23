@@ -118,8 +118,9 @@ func requireEnds(t *testing.T, op func(context.Context) error) {
 	}
 }
 
-// The real library: a request abandoned at its deadline makes Client.Close block
-// for ever, which must not reach the caller.
+// The real library against a server that stops answering: the request ends at
+// its deadline, and closing the client afterwards must not hold up the caller.
+// (Up to fork version 5e20150073f5 that Close blocked for ever.)
 func TestOperations_ReturnWhenServerStopsAnswering(t *testing.T) {
 	shortClientClose(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -158,8 +159,8 @@ func TestOperations_ReturnWhenServerStopsAnswering(t *testing.T) {
 	})
 }
 
-// A server that accepts the connection but never speaks: NewClient gives up at
-// the deadline and then blocks in its own cleanup.
+// A server that accepts the connection but never speaks: the caller must get
+// its error at the deadline, whatever NewClient does to clean up after itself.
 func TestCreateClient_ReturnsWhenServerNeverSpeaks(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0") // the kernel completes the handshake
 	require.NoError(t, err)
