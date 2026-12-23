@@ -1,21 +1,14 @@
 # Release Notes
 
-## v1.4.0 (2026-12-09)
+## v1.4.1 (2026-12-23)
 
 Changelog:
-### Added
-- use real path segments in browse URLs and add Vitest (web) [GH-132] (5ae03c7)
-- add a storage namespace to browse URLs (browse) [GH-132] (65bcf61)
-
 ### Fixed
-- keep the current directory when a listing fails (web) [GH-132] (f65b57d)
-- list a directory once when opening it (web) [GH-132] (f80744e)
-- ignore route updates until the initial directory is known (web) [GH-132] (fa08a3e)
-- serve the logo from the hashed build output (web) [GH-132] (3f06036)
+- release the slot of an aborted download (download) [GH-134] (00c4aec)
+- report a rejected download instead of a started one (web) [GH-134] (65b0ab3)
+- move the hep fork to the Client.Close deadlock fix (deps) [GH-134] (279b4a3)
 
 ### Maintenance
-- Updated coverage badge. (ee0cb2e)
-
-### Tests
-- cover directory loading in the browse view (web) [GH-132] (968421f)
+- upgrade to Go 1.27.5 and update all dependencies (deps) [GH-135] (2750cbb)
+- Updated coverage badge. (d4cfda3)
 
