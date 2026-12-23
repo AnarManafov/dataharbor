@@ -549,6 +549,31 @@ const selectDir = async (row: { type: string; name: string; }) => {
 }
 
 /**
+ * Starts a download and reports it. The browser does not tell the page when a
+ * download begins, so the first message only says that it was requested. If the
+ * server rejects the request, an error takes that message's place, however late
+ * and also when the user has left this view by then.
+ * @param {string} label - What is being downloaded, as shown to the user
+ * @param {Function} start - Starts the download; gets the error callback
+ */
+const startDownload = (label: string, start: (onError: (reason: string) => void) => void) => {
+	start((reason) => {
+		notice.close();
+		ElMessage({
+			type: 'error',
+			message: `Download failed: ${label} — ${reason}`,
+			duration: 10000,
+			showClose: true
+		});
+	});
+	const notice = ElMessage({
+		type: 'info',
+		message: `Download requested: ${label} — see your browser's downloads`,
+		duration: 5000
+	});
+};
+
+/**
  * Handle file download. The transfer itself is owned by the browser's native
  * download engine (we only start it), so progress and completion show up in
  * the browser's downloads UI, not in the app.
@@ -569,13 +594,7 @@ const handleDownloadFile = async (row: { name: string; size?: number }) => {
 			}
 		);
 
-		DownloadService.downloadFile(filePath, row.name);
-
-		ElMessage({
-			type: 'success',
-			message: `Download started: ${row.name} — see your browser's downloads`,
-			duration: 5000
-		});
+		startDownload(row.name, (onError) => DownloadService.downloadFile(filePath, row.name, onError));
 	} catch (error) {
 		if (error === 'cancel' || error === 'close') {
 			console.log('Download cancelled by user');
@@ -625,13 +644,8 @@ const handleBatchDownload = async () => {
 			}
 		);
 
-		DownloadService.downloadBatch(currentDirectory.value, fileNames);
-
-		ElMessage({
-			type: 'success',
-			message: `Download started: ${fileNames.length} files — see your browser's downloads`,
-			duration: 5000
-		});
+		startDownload(`${fileNames.length} file${fileNames.length > 1 ? 's' : ''}`, (onError) =>
+			DownloadService.downloadBatch(currentDirectory.value, fileNames, onError));
 	} catch (error) {
 		if (error === 'cancel' || error === 'close') {
 			console.log('Batch download cancelled by user');
