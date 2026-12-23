@@ -20,9 +20,9 @@ var clientCloseTimeout = 5 * time.Second
 // happened (the HTTP client is gone), and ends after timeout instead.
 //
 // Never pass a cancelled context to an XRootD request. The client library sends
-// the request, returns at once without waiting for the reply and leaves the
-// stream claimed with nobody receiving on it. The next Close of that client then
-// blocks for ever.
+// the request and returns at once without waiting for the reply, so nothing
+// confirms that it was carried out. Up to fork version 5e20150073f5 it also left
+// the stream claimed, and the next Close of that client then blocked for ever.
 func CleanupContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), timeout)
 }
@@ -37,9 +37,9 @@ func CloseFile(ctx context.Context, file xrdfs.File, timeout time.Duration) erro
 }
 
 // waitClose runs closeFn and waits for it until ctx ends. The library's close
-// functions can block for ever on a dead connection, so a closeFn that does not
-// return in time is abandoned: it costs a goroutine and a connection, but not
-// the caller.
+// functions take no deadline of their own (Client.Close has no context at all),
+// so a closeFn that does not return in time is abandoned: it costs a goroutine
+// and a connection, but not the caller.
 func waitClose(ctx context.Context, closeFn func() error) error {
 	done := make(chan error, 1)
 	go func() { done <- closeFn() }()
@@ -63,7 +63,7 @@ func (xc *XRDClient) closeClient(client io.Closer) {
 
 // dialClient is xrootd.NewClient with the guarantee that it returns when ctx
 // ends. NewClient notices the end of ctx too, but then closes its half-open
-// session without a bound and can block there for ever.
+// session without a bound of its own.
 func (xc *XRDClient) dialClient(ctx context.Context, opts ...xrootd.Option) (*xrootd.Client, error) {
 	type result struct {
 		client *xrootd.Client
