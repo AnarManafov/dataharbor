@@ -17,25 +17,25 @@
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
-    "@noble/hashes": "^2.4.0",
+    "@noble/hashes": "^2.5.1",
     "axios": "^1.22.0",
-    "element-plus": "^2.14.9",
+    "element-plus": "^2.14.10",
     "hash-wasm": "^4.13.0",
     "jwt-decode": "^4.0.0",
-    "pinia": "^4.1.0",
-    "vue": "^3.5.47",
+    "pinia": "^4.1.1",
+    "vue": "^3.5.48",
     "vue-axios": "^3.6.0",
-    "vue-router": "^5.6.1",
+    "vue-router": "^5.7.6",
     "vuex": "^4.1.0"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "^6.1.1",
+    "@vitejs/plugin-vue": "^6.1.2",
     "@vue/test-utils": "^2.6.0",
-    "jsdom": "^31.0.1",
-    "sass": "^1.108.2",
+    "jsdom": "^31.3.0",
+    "sass": "^1.109.0",
     "unplugin-auto-import": "^21.1.0",
     "unplugin-vue-components": "^32.1.0",
-    "vite": "^8.4.1",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
 }

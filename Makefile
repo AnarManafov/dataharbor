@@ -32,7 +32,7 @@ GOSEC=gosec
 GOVULNCHECK=govulncheck
 
 # API contract tooling
-REDOCLY_VERSION ?= 2.83.0
+REDOCLY_VERSION ?= 2.97.0
 
 # Colors for output
 GREEN=\033[0;32m
