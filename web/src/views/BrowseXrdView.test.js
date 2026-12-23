@@ -35,10 +35,16 @@ vi.mock("element-plus", () => {
     ElEmpty: stub,
     ElBacktop: stub,
     ElIcon: stub,
-    ElButton: stub,
+    ElButton: {
+      render() {
+        return h("button", this.$slots.default?.());
+      },
+    },
   };
 });
-vi.mock("@/services/downloadService", () => ({ DownloadService: {} }));
+vi.mock("@/services/downloadService", () => ({
+  DownloadService: { downloadFile: vi.fn(), downloadBatch: vi.fn() },
+}));
 vi.mock("@/services/uploadService", async () => {
   const { reactive } = await import("vue");
   return {
@@ -99,7 +105,8 @@ vi.mock("@/composables/useAuth", () => ({ useAuth: () => ({}) }));
 const { routes } = await import("@/router");
 const { installNavigationCounter } = await import("@/utils/navigationCounter");
 const { uploadService } = await import("@/services/uploadService");
-const { ElMessage } = await import("element-plus");
+const { DownloadService } = await import("@/services/downloadService");
+const { ElMessage, ElMessageBox } = await import("element-plus");
 const browseRoute = routes.find((route) => route.name === "browse");
 
 const HOME = "/data";
@@ -888,5 +895,106 @@ describe("BrowseXrdView upload errors", () => {
     expect(displayErrorMessage.mock.calls[0][0].message).toBe(
       "Failed to read selection: &lt;i&gt;unreadable&lt;/i&gt;",
     );
+  });
+});
+
+describe("BrowseXrdView downloads", () => {
+  const REASON = "Too many concurrent downloads.";
+  // Every toast the view shows, with its close function.
+  let toasts;
+
+  beforeEach(() => {
+    toasts = [];
+    ElMessage.mockImplementation((options) => {
+      const toast = { ...options, close: vi.fn() };
+      toasts.push(toast);
+      return toast;
+    });
+    ElMessageBox.confirm.mockResolvedValue("confirm");
+  });
+
+  afterEach(() => {
+    ElMessage.mockReset();
+    ElMessageBox.confirm.mockReset();
+  });
+
+  const mountBrowse = async () => {
+    const mountedAt = await mountAt("/browse");
+    toasts.length = 0; // drop what the mount itself reported
+    return mountedAt;
+  };
+  const table = (wrapper) => wrapper.findComponent({ name: "FileTableStub" });
+  const downloadFile = async (wrapper, name) => {
+    table(wrapper).vm.$emit("downloadFile", { type: "file", name });
+    await flushPromises();
+  };
+
+  it("announces a requested file without claiming success", async () => {
+    const { wrapper } = await mountBrowse();
+
+    await downloadFile(wrapper, "a.root");
+
+    expect(DownloadService.downloadFile).toHaveBeenCalledExactlyOnceWith(
+      `${HOME}/a.root`,
+      "a.root",
+      expect.any(Function),
+    );
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].type).toBe("info");
+    expect(toasts[0].message).toContain("Download requested: a.root");
+  });
+
+  it("replaces the announcement of the rejected file only", async () => {
+    const { wrapper } = await mountBrowse();
+    await downloadFile(wrapper, "a.root");
+    await downloadFile(wrapper, "b.root");
+
+    DownloadService.downloadFile.mock.calls[1][2](REASON);
+
+    expect(toasts[0].close).not.toHaveBeenCalled();
+    expect(toasts[1].close).toHaveBeenCalledOnce();
+    expect(toasts).toHaveLength(3);
+    expect(toasts[2]).toMatchObject({
+      type: "error",
+      message: `Download failed: b.root — ${REASON}`,
+    });
+  });
+
+  it("reports a rejection that arrives after the user left the view", async () => {
+    const { router, wrapper } = await mountBrowse();
+    await downloadFile(wrapper, "a.root");
+    await router.push(ABOUT);
+    await flushPromises();
+
+    DownloadService.downloadFile.mock.calls[0][2](REASON);
+
+    expect(toasts.at(-1)).toMatchObject({ type: "error" });
+  });
+
+  it("reports a rejected batch download", async () => {
+    const { wrapper } = await mountBrowse();
+    table(wrapper).vm.$emit("selectionChange", [
+      { name: "a.root", size: 1 },
+      { name: "b.root", size: 1 },
+    ]);
+    await flushPromises();
+    const buttons = wrapper.findAll("button");
+    await buttons.find((button) => button.text().includes("Download as")).trigger("click");
+    await flushPromises();
+
+    expect(DownloadService.downloadBatch).toHaveBeenCalledExactlyOnceWith(
+      HOME,
+      ["a.root", "b.root"],
+      expect.any(Function),
+    );
+    expect(toasts.map((toast) => toast.type)).toEqual(["info"]);
+
+    DownloadService.downloadBatch.mock.calls[0][2](REASON);
+
+    expect(toasts[0].close).toHaveBeenCalledOnce();
+    expect(toasts[1]).toMatchObject({
+      type: "error",
+      message: `Download failed: 2 files — ${REASON}`,
+    });
   });
 });
