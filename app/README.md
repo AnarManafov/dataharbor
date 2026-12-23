@@ -8,7 +8,7 @@ Go backend for DataHarbor - provides REST API for XROOTD file system operations 
 
 ### Prerequisites
 
-- Go 1.24+
+- Go 1.27+
 - XROOTD client tools
 
 ### Development
