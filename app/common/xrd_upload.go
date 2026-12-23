@@ -49,6 +49,9 @@ func (h *UploadHandle) Path() string { return h.path }
 // concurrency slot, and the session registered forever. When ctx expires the
 // close goroutine is abandoned (leaked) so the caller can carry on with
 // cleanup; the temp-file removal uses a fresh connection and is unaffected.
+//
+// ctx must not be cancelled already: derive it with CleanupContext, not from a
+// request whose client may be gone.
 func (h *UploadHandle) Close(ctx context.Context) error {
 	if h == nil {
 		return nil
@@ -58,27 +61,18 @@ func (h *UploadHandle) Close(ctx context.Context) error {
 	if file == nil && client == nil {
 		return nil
 	}
-	done := make(chan error, 1)
-	go func() {
+	return waitClose(ctx, func() error {
 		var firstErr error
 		if file != nil {
-			if err := file.Close(ctx); err != nil {
-				firstErr = err
-			}
+			firstErr = file.Close(ctx)
 		}
 		if client != nil {
 			if err := client.Close(); err != nil && firstErr == nil {
 				firstErr = err
 			}
 		}
-		done <- firstErr
-	}()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return fmt.Errorf("close abandoned (connection wedged): %w", ctx.Err())
-	}
+		return firstErr
+	})
 }
 
 // OpenUploadFile opens path on the XRootD server for writing. If overwrite is
@@ -119,7 +113,7 @@ func (xc *XRDClient) OpenUploadFile(ctx context.Context, authToken, path string,
 
 	file, err := fs.Open(ctx, path, mode, opts)
 	if err != nil {
-		_ = client.Close()
+		xc.closeClient(client)
 		return nil, classifyXRDError(err, fmt.Sprintf("open %s for write", path))
 	}
 
@@ -136,11 +130,7 @@ func (xc *XRDClient) StatPath(ctx context.Context, authToken, path string) (xrdf
 	if err != nil {
 		return xrdfs.EntryStat{}, false, fmt.Errorf("failed to create client: %w", err)
 	}
-	defer func() {
-		if closeErr := client.Close(); closeErr != nil {
-			xc.logger.Warnw("Error closing client", "error", closeErr)
-		}
-	}()
+	defer xc.closeClient(client)
 
 	fs := client.FS()
 
@@ -164,11 +154,7 @@ func (xc *XRDClient) RenameFile(ctx context.Context, authToken, oldpath, newpath
 	if err != nil {
 		return fmt.Errorf("failed to create client: %w", err)
 	}
-	defer func() {
-		if closeErr := client.Close(); closeErr != nil {
-			xc.logger.Warnw("Error closing client", "error", closeErr)
-		}
-	}()
+	defer xc.closeClient(client)
 
 	fs := client.FS()
 
@@ -186,11 +172,7 @@ func (xc *XRDClient) RemoveFile(ctx context.Context, authToken, path string) err
 	if err != nil {
 		return fmt.Errorf("failed to create client: %w", err)
 	}
-	defer func() {
-		if closeErr := client.Close(); closeErr != nil {
-			xc.logger.Warnw("Error closing client", "error", closeErr)
-		}
-	}()
+	defer xc.closeClient(client)
 
 	fs := client.FS()
 

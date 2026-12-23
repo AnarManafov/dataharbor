@@ -90,6 +90,7 @@ type prober struct {
 	initialDir, file    string
 	fileSize            int64
 	uploadChunkSize     int
+	downloadServed      bool // a download of this run got past the 429
 }
 
 // call describes one HTTP check.
@@ -109,10 +110,12 @@ type call struct {
 	// skipIf runs before validation; a non-empty reason turns the check into
 	// a SKIP. It is for responses that did not come from the backend at all.
 	skipIf func(*result) string
-	// retryBusy repeats the request with a short backoff while the server
-	// answers 429 (per-user download slot still held, e.g. by the previous
-	// download whose connection the probe closed early). A 429 that persists
-	// and matches the spec is a SKIP, not a FAIL.
+	// retryBusy marks a download. The request is repeated with a short backoff
+	// while the server answers 429: it frees the slot of a download whose
+	// connection the probe closed early within moments, not instantly. A 429
+	// that persists is a FAIL if the probe has had a download served before,
+	// since the server then most likely never freed that slot (GH-134). If not,
+	// the slots are taken by somebody else's downloads and the check is a SKIP.
 	retryBusy bool
 }
 
@@ -260,9 +263,8 @@ func (p *prober) readOnlyChecks() {
 	label := fmt.Sprintf("first %d bytes of the smallest file (%d bytes)", downloadReadCap, p.fileSize)
 	p.do(call{method: "GET", path: xrdPrefix + "/download", query: url.Values{"path": {full}}, cookie: true,
 		expect: []int{200}, readCap: downloadReadCap, label: label, retryBusy: true})
-	// The server frees the download slot of the previous check only once its
-	// copy notices the closed connection, so with max_concurrent_per_user: 1
-	// this may briefly answer 429; retryBusy covers that.
+	// With max_concurrent_per_user: 1 this needs the slot of the previous check.
+	// The server must have freed it by now, or within the retries of retryBusy.
 	body, _ := json.Marshal(map[string]any{"basePath": p.initialDir, "files": []string{p.file}})
 	p.do(call{method: "POST", path: xrdPrefix + "/download/batch", body: body, ctype: "application/json", cookie: true,
 		expect: []int{200}, readCap: downloadReadCap, label: "archive of the same file, first bytes only", retryBusy: true})
@@ -501,12 +503,22 @@ func (p *prober) do(c call) bool {
 		p.line(fail, c.method, shown, status, joinReason(c.label, p.clip(err.Error())+p.excerpt(res)))
 		return false
 	}
-	if c.retryBusy && res.status == http.StatusTooManyRequests && !slices.Contains(c.expect, res.status) {
+	if c.retryBusy && res.status == http.StatusTooManyRequests {
+		if p.downloadServed {
+			p.line(fail, c.method, shown, status, joinReason(c.label,
+				"server still answers 429 (per-user download concurrency limit) after retries, although the probe's previous "+
+					"download has ended: the server probably leaks the slot of a download whose client disconnects. "+
+					"Another download of this user, started during this run, would look the same"))
+			return false
+		}
 		p.line(skip, c.method, shown, "-", joinReason(c.label,
 			"server still answers 429 (per-user download concurrency limit) after retries; the response matches the spec, "+
-				"but the intended response could not be checked. Another download of this user may be running, "+
-				"or the slot of the previous check was not released yet"))
+				"but the intended response could not be checked. The probe has not downloaded anything yet, so other "+
+				"downloads of this user are running, or an earlier one leaked its slot"))
 		return false
+	}
+	if c.retryBusy {
+		p.downloadServed = true
 	}
 	if !slices.Contains(c.expect, res.status) {
 		p.line(fail, c.method, shown, status, joinReason(c.label,

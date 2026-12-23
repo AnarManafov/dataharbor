@@ -74,6 +74,11 @@ const (
 	maxCloseWait = 2 * time.Minute
 )
 
+// Close waits for the send queue to drain and then closes the connection. It
+// does not wait when nothing can be delivered any more (the peer reset the
+// connection): the server calls Close from inside a handler's Write when that
+// Write fails, so a wait here would hold up the handler of every aborted
+// download.
 func (c *drainConn) Close() error {
 	if !c.closeStarted.CompareAndSwap(false, true) {
 		return nil
